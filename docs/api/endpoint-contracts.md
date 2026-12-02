@@ -1,0 +1,223 @@
+# Endpoint Contracts — PromptForge
+
+- **Phiên bản tài liệu**: 1.0.0
+- **Ngày cập nhật**: 2026-12-01
+- **Tham chiếu**: [api-overview.md](file:///d:/Project/BluePromt/docs/api/api-overview.md), [error-catalog.md](file:///d:/Project/BluePromt/docs/api/error-catalog.md), [openapi.yaml](file:///d:/Project/BluePromt/docs/api/openapi.yaml)
+
+---
+
+## Nhóm 1: Auth, Profile & Preferences
+
+### 1.1 `POST /api/auth/logout`
+- **Auth & AuthZ**: Authenticated User (`session.user.id`).
+- **Request**: Empty body `{}`.
+- **Success (`200`)**: `{ "ok": true, "data": { "loggedOut": true } }`.
+- **Errors**: `401 AUTH_REQUIRED`.
+- **Validation / Idempotency**: Idempotent (gọi lại khi đã logout trả `401` hoặc redirect `/auth`).
+- **Rate Limit**: Standard auth limit.
+- **Audit Event**: `user_logged_out`.
+
+### 1.2 `GET /api/me`
+- **Auth & AuthZ**: Authenticated User (`user_profiles.id === session.user.id`).
+- **Request**: None.
+- **Success (`200`)**: `{ id, email, displayName, experienceMode, onboardingCompleted, preferences }`.
+- **Errors**: `401 AUTH_REQUIRED`.
+- **Audit Event**: None (read-only).
+
+### 1.3 `PATCH /api/me/preferences`
+- **Auth & AuthZ**: Authenticated User (`user_profiles.id === session.user.id`).
+- **Request**: `{ displayName?, experienceMode?: 'general'|'technical', onboardingCompleted?, defaultProviderSlug?, defaultModelSlug?, defaultLocale?: 'vi'|'en', defaultExportFormat?: 'markdown'|'json' }`.
+- **Validation**: Zod enum check; nếu truyền `defaultModelSlug` phải tồn tại và active trong `ai_models`.
+- **Success (`200`)**: Updated profile + preferences object.
+- **Errors**: `400 VALIDATION_ERROR`, `401 AUTH_REQUIRED`.
+- **Idempotency**: Naturally idempotent (`PATCH`).
+- **Audit Event**: `onboarding_completed` (nếu chuyển `false -> true`), `preferences_updated`.
+
+---
+
+## Nhóm 2: Prompt Studio (Analyze, Optimize, Evaluate, CRUD, Version, Export)
+
+### 2.1 `GET /api/prompts`
+- **Auth & AuthZ**: Authenticated User; lọc cứng `WHERE user_id = session.user.id`.
+- **Pagination / Filter / Sort**: `?limit=20&cursor=...&search=...&taskType=...&tag=...&archived=false&sortBy=updatedAt&sortOrder=desc`.
+- **Validation**: `limit` `1..100`, `sortOrder` `asc|desc`.
+- **Success (`200`)**: `{ items: PromptSummary[], meta: { pagination: { nextCursor, hasMore } } }`.
+- **Errors**: `400 VALIDATION_ERROR`, `401 AUTH_REQUIRED`.
+
+### 2.2 `POST /api/prompts`
+- **Auth & AuthZ**: Authenticated User (`prompts.user_id = session.user.id`).
+- **Request**: `{ title, description?, taskType, content, systemPrompt?, sourceType?: 'manual'|'generated', naturalLanguageRequest? }`.
+- **Validation**: `title` `1..120` chars; `content` `1..20000` chars (hoặc `naturalLanguageRequest` nếu `sourceType='generated'`); tự trích xuất `variables_schema` hợp lệ `^[a-zA-Z_][a-zA-Z0-9_]*$`.
+- **Idempotency**: Hỗ trợ `Idempotency-Key` (tránh tạo 2 prompt trùng khi double-click).
+- **Rate Limit / Quota**: Kiểm tra `QuotaGuard` nếu `sourceType='generated'`.
+- **Success (`201`)**: `{ prompt, latestVersion }` (`version_number = 1`).
+- **Errors**: `400 VALIDATION_ERROR`, `401`, `429 QUOTA_EXCEEDED`, `502 INVALID_AI_STRUCTURED_OUTPUT`.
+- **Audit Event**: `prompt_created`, `prompt_version_saved`.
+
+### 2.3 `GET /api/prompts/{promptId}`
+- **Auth & AuthZ**: Owner only (`prompts.user_id === session.user.id`).
+- **Success (`200`)**: `{ prompt, latestVersion, tags[] }`.
+- **Errors**: `401`, `403 FORBIDDEN_RESOURCE` / `404 RESOURCE_NOT_FOUND`.
+
+### 2.4 `POST /api/prompts/{promptId}/analyze`
+- **Auth & AuthZ**: Owner only (`prompts.user_id === session.user.id`).
+- **Request**: `{ contentOverride?: string, taskType?: string }`.
+- **Validation**: `contentOverride` <= `20000` chars; kiểm tra capability structured output.
+- **Rate Limit / Quota**: Áp dụng `QuotaGuard` (`ai_task: ambiguity_detection`).
+- **Success (`200`)**: `AmbiguityDetectionOutput` (`overallClarityScore`, `ambiguities[]`, `missingInformation[]`). Không tự sửa prompt.
+- **Errors**: `400`, `401`, `403/404`, `429 QUOTA_EXCEEDED`, `502 INVALID_AI_STRUCTURED_OUTPUT`.
+- **Audit Event**: `prompt_analyzed`.
+
+### 2.5 `POST /api/prompts/{promptId}/optimize`
+- **Auth & AuthZ**: Owner only.
+- **Request**: `{ rawPrompt, taskType, clarifications?: Array<{ question, answer, status }>, autoSaveVersion?: boolean }`.
+- **Rate Limit / Quota**: Áp dụng `QuotaGuard` (`ai_task: prompt_optimization`).
+- **Idempotency**: Hỗ trợ `Idempotency-Key`.
+- **Success (`200`)**: `{ generated: PromptOptimizationOutput, savedVersion?: PromptVersion }`.
+- **Errors**: `400`, `401`, `403/404`, `429`, `502`.
+- **Audit Event**: `prompt_generated`, (và `prompt_version_saved` nếu `autoSaveVersion=true`).
+
+### 2.6 `POST /api/prompts/{promptId}/evaluate`
+- **Auth & AuthZ**: Owner only.
+- **Request**: `{ versionNumber?: number, contentOverride?: string }`.
+- **Rate Limit / Quota**: Áp dụng `QuotaGuard` (`ai_task: prompt_evaluation`).
+- **Success (`200`)**: `{ overallScore, dimensions[], weaknesses[] }`.
+- **Audit Event**: `prompt_evaluated`.
+
+### 2.7 `GET /api/prompts/{promptId}/versions` & `POST /api/prompts/{promptId}/versions`
+- **Auth & AuthZ**: Owner only.
+- **`GET`**: Danh sách `prompt_versions` (bất biến) theo `versionNumber DESC` (có pagination).
+- **`POST`**: Tạo `prompt_versions` mới (`versionNumber = latest + 1`, `sourceType = 'manual'`). Request: `{ content, systemPrompt?, changeSummary? }`.
+- **Idempotency**: `Idempotency-Key` (hoặc kiểm tra nội dung giống hệt version gần nhất trả `200` không tạo bản trùng).
+- **Audit Event**: `prompt_version_saved`.
+
+### 2.8 `POST /api/prompts/{promptId}/versions/{versionNumber}/restore`
+- **Auth & AuthZ**: Owner only.
+- **Behavior**: Không ghi đè bản hiện tại; tạo `prompt_versions` mới (`sourceType = 'restored'`) sao chép nội dung từ `versionNumber` mục tiêu.
+- **Success (`201`)**: `{ restoredVersion }`.
+- **Audit Event**: `prompt_restored`.
+
+### 2.9 `POST /api/prompts/{promptId}/archive` & `GET /api/prompts/{promptId}/export`
+- **`POST /archive`**: Request `{ archived: boolean }` -> cập nhật `archived_at`. Audit: `prompt_archived` / `prompt_unarchived`.
+- **`GET /export?format=markdown|json&includeLatestExecution=false`**: Trả file `.md` hoặc `.json` sạch (không chứa secrets). Audit: `prompt_exported`.
+
+---
+
+## Nhóm 3: Prompt Execution, Stream, Cancel & History
+
+### 3.1 `POST /api/prompts/{promptId}/execute`
+- **Auth & AuthZ**: Owner only (`prompts.user_id === session.user.id`).
+- **Request**: `{ versionNumber: number, provider: 'openai'|'anthropic'|'google', modelId: string, variables: Record<string, string>, stream?: boolean, contextSnapshotId?: string, phasePromptId?: string }`.
+- **Validation**:
+  - `versionNumber` phải tồn tại; mọi biến bắt buộc trong `variables_schema` phải có giá trị.
+  - Nếu có `phasePromptId`, bắt buộc `contextSnapshotId` (`BR-004`).
+  - Kiểm tra `discoverCapabilities(modelId)` và token budget.
+- **Idempotency**: Hỗ trợ `Idempotency-Key` (tránh bấm đúp chạy 2 lần tốn tiền).
+- **Rate Limit / Quota**: Bắt buộc qua `QuotaGuard`.
+- **Success**: `200 text/event-stream` (theo [streaming-contract.md](file:///d:/Project/BluePromt/docs/api/streaming-contract.md)) hoặc `200 application/json` khi `stream: false`.
+- **Errors**: `400`, `401`, `403/404`, `422 MODEL_CAPABILITY_MISMATCH`, `429 QUOTA_EXCEEDED`, `429 PROVIDER_RATE_LIMIT`, `502/504`.
+- **Audit Event**: `execution_started`, `execution_succeeded` | `execution_failed` | `execution_cancelled`.
+
+### 3.2 `GET /api/executions` & `GET /api/executions/{executionId}`
+- **Auth & AuthZ**: Owner only (`prompt_executions.user_id === session.user.id`).
+- **Pagination / Filter**: `?limit=20&cursor=...&promptId=...&status=succeeded|failed|cancelled`.
+- **Success (`200`)**: Trả `prompt_executions` kèm `promptVersionId`, `provider`, `model`, `contextSnapshotId`, `usage`, `latencyMs`.
+
+### 3.3 `POST /api/executions/{executionId}/cancel`
+- **Auth & AuthZ**: Owner only.
+- **Idempotency**: Idempotent (nếu đã `cancelled` hoặc `succeeded` trả trạng thái hiện tại, không lỗi).
+- **Success (`200`)**: `{ executionId, status: 'cancelled' | 'succeeded' | 'failed' }`.
+- **Audit Event**: `execution_cancelled`.
+
+---
+
+## Nhóm 4: Development Workspace (Projects, Requirements, Clarifications, Decisions, Documents)
+
+### 4.1 `GET /api/projects` & `POST /api/projects`
+- **Auth & AuthZ**: `projects.user_id === session.user.id`.
+- **Pagination / Filter**: `?limit=20&cursor=...&status=active|archived`.
+- **`POST` Request**: `{ name, brief }`. Audit: `project_created`.
+
+### 4.2 `GET /api/projects/{projectId}` & `PATCH /api/projects/{projectId}`
+- **Auth & AuthZ**: Owner via `projects.user_id === session.user.id`.
+- **`PATCH` Request**: `{ name?, brief?, status?: 'active'|'archived' }`. Khi `brief` đổi, cập nhật cờ `context_stale` nếu có artifact phụ thuộc. Audit: `brief_updated`.
+
+### 4.3 `GET /api/projects/{projectId}/requirements`, `POST .../requirements`, `POST .../requirements/extract`
+- **Auth & AuthZ**: Owner via `projects`.
+- **`POST .../requirements/extract`**: Gọi AI `requirement_extraction` (untrusted brief) + Zod validation; trả danh sách gợi ý để user duyệt lưu (`BR-007`). Audit: `requirements_extracted`.
+- **`POST .../requirements`**: Lưu/thêm requirement `{ code, title, description, priority }`.
+
+### 4.4 `GET /api/projects/{projectId}/clarifications` & `POST .../clarifications/{questionId}/answer`
+- **Auth & AuthZ**: Owner via `projects`.
+- **`POST .../answer`**: Request `{ answerText, resolutionStatus: 'Confirmed'|'Assumed'|'Rejected' }`. Tạo `clarification_answers` (append-only) và cập nhật/tạo `project_decisions` (`BR-001`). Audit: `clarification_answered`, `decision_status_changed`.
+
+### 4.5 `GET /api/projects/{projectId}/decisions` & `PATCH .../decisions/{decisionId}`
+- **Auth & AuthZ**: Owner via `projects`.
+- **`GET` Filter**: `?status=Confirmed|Assumed|Pending|Rejected`.
+- **`PATCH` Request**: `{ decisionText?, status?, rationale?, impact?, changeReason? }`. Bắt buộc ghi `decision_history` (append-only) và gắn `context_stale = true` cho artifact chưa khóa (`FLOW-K`). Audit: `decision_status_changed`, `context_stale_flagged`.
+
+### 4.6 `GET /api/projects/{projectId}/documents`
+- **Auth & AuthZ**: Owner via `projects`.
+- **Success (`200`)**: Danh sách `project_documents` kèm `latestVersionNumber`, `contextStale` và nội dung version mới nhất.
+
+---
+
+## Nhóm 5: Specification Generation
+
+### 5.1 `POST /api/projects/{projectId}/specs/generate`
+- **Auth & AuthZ**: Owner via `projects`.
+- **Request**: `{ docType: 'prd' | 'tech_spec' }` (`tech_spec` thuộc V1.1).
+- **Idempotency**: Hỗ trợ `Idempotency-Key`.
+- **Rate Limit / Quota**: Áp dụng `QuotaGuard`.
+- **Behavior**: Nạp `ProjectContext`, phân tách rõ `Confirmed` vs `Assumed`/`Pending`, gọi AI (`product_spec_generation` / `technical_spec_generation`), validate qua Zod và tạo `document_versions` mới.
+- **Audit Event**: `document_generated`.
+
+---
+
+## Nhóm 6: Workflow Templates, Phases, Dependencies, Phase Prompts & Approvals *(V1.1)*
+
+### 6.1 `GET /api/workflow-templates`
+- **Auth & AuthZ**: Authenticated User (catalog read-only `is_active = true`).
+
+### 6.2 `POST /api/projects/{projectId}/roadmap/generate`
+- **Auth & AuthZ**: Owner via `projects`.
+- **Behavior**: Gọi `roadmap_generation`, validate DAG không có chu trình (`400 INVALID_DEPENDENCY_CYCLE` nếu lỗi) và lưu `project_phases` + `phase_dependencies`. Audit: `roadmap_generated`.
+
+### 6.3 `GET /api/projects/{projectId}/phases` & `POST .../phases/{phaseId}/prompt`
+- **Auth & AuthZ**: Owner via `projects`.
+- **`POST .../prompt`**: Đóng băng `context_snapshots`, gọi `phase_prompt_generation`, lưu `prompt_versions` + `phase_prompts`. Audit: `context_snapshot_created`, `phase_prompt_generated`.
+
+### 6.4 `POST /api/projects/{projectId}/phases/{phaseId}/approve`
+- **Auth & AuthZ**: Owner via `projects`.
+- **Request**: `{ decision: 'approved' | 'rejected', notes?: string }`.
+- **Validation**: Nếu `decision === 'approved'`, kiểm tra toàn bộ `phase_dependencies` đều đã `approved`; nếu chưa, trả `409 PREREQUISITE_NOT_MET` (`BR-002`). Ghi `phase_approvals` (append-only).
+- **Idempotency**: Hỗ trợ `Idempotency-Key`.
+- **Audit Event**: `phase_approved` | `phase_rejected`.
+
+### 6.5 `GET /api/projects/{projectId}/context/snapshots`
+- **Auth & AuthZ**: Owner via `projects`. Trả danh sách `context_snapshots` bất biến theo `createdAt DESC`.
+
+---
+
+## Nhóm 7: AI Provider / Model Listing & Recommendation
+
+### 7.1 `GET /api/ai/providers` & `GET /api/ai/models`
+- **Auth & AuthZ**: Authenticated User (catalog read-only `is_enabled = true`; **không trả `secret_env_var_name` hoặc bất kỳ key nào**).
+- **Filter**: `?provider=openai|anthropic|google&supportsStructuredOutput=true`.
+
+### 7.2 `POST /api/ai/recommend`
+- **Auth & AuthZ**: Authenticated User.
+- **Request**: `{ taskType, requireStructuredOutput?, estimatedInputTokens? }`.
+- **Success (`200`)**: `{ recommendedModel, alternatives[] }` dựa trên `ai_task_configs` và `ai_model_capabilities`.
+
+---
+
+## Nhóm 8: Usage & Quota
+
+### 8.1 `GET /api/usage/quota`
+- **Auth & AuthZ**: Authenticated User (`usage_quotas.user_id === session.user.id`).
+- **Success (`200`)**: `{ dailyRequestLimit, dailyRequestsUsed, monthlyTokenLimit, monthlyTokensUsed, resetAt }`.
+
+### 8.2 `GET /api/usage/history`
+- **Auth & AuthZ**: Authenticated User (`usage_records.user_id === session.user.id`).
+- **Pagination / Filter**: `?limit=20&cursor=...&from=...&to=...`.

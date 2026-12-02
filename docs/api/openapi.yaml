@@ -1,0 +1,500 @@
+openapi: 3.1.0
+info:
+  title: PromptForge API
+  version: 1.0.0
+  description: >
+    API contract cho PromptForge (AI Prompt Engineering & Development Workspace).
+    Nhất quán với docs/api/endpoint-contracts.md và docs/api/error-catalog.md.
+servers:
+  - url: /api
+    description: Next.js App Router API routes
+security:
+  - cookieAuth: []
+components:
+  securitySchemes:
+    cookieAuth:
+      type: apiKey
+      in: cookie
+      name: sb-access-token
+  parameters:
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: false
+      schema:
+        type: string
+        maxLength: 128
+  schemas:
+    ErrorDetail:
+      type: object
+      required: [field, issue]
+      properties:
+        field: { type: string }
+        issue: { type: string }
+    ErrorEnvelope:
+      type: object
+      required: [ok, requestId, error]
+      properties:
+        ok: { type: boolean, const: false }
+        requestId: { type: string, format: uuid }
+        error:
+          type: object
+          required: [code, message, retryable]
+          properties:
+            code: { type: string }
+            message: { type: string }
+            retryable: { type: boolean }
+            details:
+              type: array
+              items: { $ref: '#/components/schemas/ErrorDetail' }
+    SuccessEnvelope:
+      type: object
+      required: [ok, requestId, data]
+      properties:
+        ok: { type: boolean, const: true }
+        requestId: { type: string, format: uuid }
+        data: { type: object }
+  responses:
+    Unauthorized:
+      description: Authentication required
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+    ForbiddenOrNotFound:
+      description: Resource forbidden or not found
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+    ValidationError:
+      description: Zod validation failed
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+    QuotaOrRateLimit:
+      description: Quota exceeded or provider rate limited
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+
+paths:
+  /auth/logout:
+    post:
+      summary: Sign out current session
+      responses:
+        '200': { description: Logged out }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /me:
+    get:
+      summary: Get authenticated user profile and preferences
+      responses:
+        '200': { description: Profile and preferences }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /me/preferences:
+    patch:
+      summary: Update user preferences and experience mode
+      responses:
+        '200': { description: Preferences updated }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+  /prompts:
+    get:
+      summary: List user prompts with search, filter, and cursor pagination
+      parameters:
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+        - name: cursor
+          in: query
+          schema: { type: string }
+        - name: search
+          in: query
+          schema: { type: string }
+        - name: taskType
+          in: query
+          schema: { type: string }
+        - name: tag
+          in: query
+          schema: { type: string }
+        - name: archived
+          in: query
+          schema: { type: boolean, default: false }
+      responses:
+        '200': { description: Prompt list }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+    post:
+      summary: Create a prompt and initial immutable version v1
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '201': { description: Prompt created }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '429': { $ref: '#/components/responses/QuotaOrRateLimit' }
+  /prompts/{promptId}:
+    get:
+      summary: Get prompt details and latest version
+      parameters:
+        - name: promptId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200': { description: Prompt details }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/ForbiddenOrNotFound' }
+  /prompts/{promptId}/analyze:
+    post:
+      summary: Analyze prompt for ambiguities and missing information
+      parameters:
+        - name: promptId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200': { description: Analysis result }
+        '429': { $ref: '#/components/responses/QuotaOrRateLimit' }
+  /prompts/{promptId}/optimize:
+    post:
+      summary: Generate optimized prompt version
+      parameters:
+        - name: promptId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200': { description: Optimized prompt output }
+        '429': { $ref: '#/components/responses/QuotaOrRateLimit' }
+  /prompts/{promptId}/evaluate:
+    post:
+      summary: Evaluate prompt quality against rubric
+      parameters:
+        - name: promptId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200': { description: Evaluation scores }
+  /prompts/{promptId}/versions:
+    get:
+      summary: List immutable prompt versions
+      parameters:
+        - name: promptId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200': { description: Version history }
+    post:
+      summary: Save a new immutable prompt version
+      parameters:
+        - name: promptId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '201': { description: Version saved }
+  /prompts/{promptId}/versions/{versionNumber}/restore:
+    post:
+      summary: Restore an older version by creating a new version
+      parameters:
+        - name: promptId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: versionNumber
+          in: path
+          required: true
+          schema: { type: integer, minimum: 1 }
+      responses:
+        '201': { description: Restored as new version }
+  /prompts/{promptId}/archive:
+    post:
+      summary: Soft-archive or unarchive a prompt
+      parameters:
+        - name: promptId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200': { description: Archive state updated }
+  /prompts/{promptId}/export:
+    get:
+      summary: Export prompt as Markdown or JSON
+      parameters:
+        - name: promptId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: format
+          in: query
+          schema: { type: string, enum: [markdown, json], default: markdown }
+      responses:
+        '200': { description: Exported file }
+
+  /prompts/{promptId}/execute:
+    post:
+      summary: Execute a prompt version via selected AI provider/model (SSE or JSON)
+      parameters:
+        - name: promptId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: SSE stream or JSON execution result
+          content:
+            text/event-stream:
+              schema: { type: string }
+            application/json:
+              schema: { $ref: '#/components/schemas/SuccessEnvelope' }
+        '422': { description: Model capability mismatch }
+        '429': { $ref: '#/components/responses/QuotaOrRateLimit' }
+  /executions:
+    get:
+      summary: List user execution history
+      responses:
+        '200': { description: Execution list }
+  /executions/{executionId}:
+    get:
+      summary: Get execution status and output
+      parameters:
+        - name: executionId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200': { description: Execution details }
+  /executions/{executionId}/cancel:
+    post:
+      summary: Cancel an in-progress execution idempotently
+      parameters:
+        - name: executionId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200': { description: Execution cancelled or already finalized }
+
+  /projects:
+    get:
+      summary: List user projects
+      responses:
+        '200': { description: Project list }
+    post:
+      summary: Create a project
+      responses:
+        '201': { description: Project created }
+  /projects/{projectId}:
+    get:
+      summary: Get project details
+      parameters:
+        - name: projectId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200': { description: Project details }
+    patch:
+      summary: Update project brief or metadata
+      parameters:
+        - name: projectId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200': { description: Project updated }
+  /projects/{projectId}/requirements:
+    get:
+      summary: List project requirements
+      parameters:
+        - name: projectId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200': { description: Requirement list }
+    post:
+      summary: Add or update project requirement
+      parameters:
+        - name: projectId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '201': { description: Requirement saved }
+  /projects/{projectId}/requirements/extract:
+    post:
+      summary: Extract structured requirements from project brief using AI
+      parameters:
+        - name: projectId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200': { description: Extracted requirement candidates }
+  /projects/{projectId}/clarifications:
+    get:
+      summary: List clarification questions
+      parameters:
+        - name: projectId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200': { description: Clarification questions }
+  /projects/{projectId}/clarifications/{questionId}/answer:
+    post:
+      summary: Answer a clarification question and record decision status
+      parameters:
+        - name: projectId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: questionId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200': { description: Answer and decision recorded }
+  /projects/{projectId}/decisions:
+    get:
+      summary: List project decisions
+      parameters:
+        - name: projectId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200': { description: Decision list }
+  /projects/{projectId}/decisions/{decisionId}:
+    patch:
+      summary: Update decision and append decision history
+      parameters:
+        - name: projectId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: decisionId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200': { description: Decision updated and history appended }
+  /projects/{projectId}/documents:
+    get:
+      summary: List project documents (PRD, Tech Spec, Roadmap)
+      parameters:
+        - name: projectId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200': { description: Document list }
+  /projects/{projectId}/specs/generate:
+    post:
+      summary: Generate PRD or Technical Specification
+      parameters:
+        - name: projectId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200': { description: Generated specification version }
+
+  /workflow-templates:
+    get:
+      summary: List active workflow templates (V1.1)
+      responses:
+        '200': { description: Workflow template list }
+  /projects/{projectId}/roadmap/generate:
+    post:
+      summary: Generate DAG roadmap and phases (V1.1)
+      parameters:
+        - name: projectId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200': { description: Generated phases }
+  /projects/{projectId}/phases:
+    get:
+      summary: List project phases and dependencies (V1.1)
+      parameters:
+        - name: projectId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200': { description: Phase list }
+  /projects/{projectId}/phases/{phaseId}/prompt:
+    post:
+      summary: Freeze context snapshot and generate phase prompt (V1.1)
+      parameters:
+        - name: projectId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: phaseId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '201': { description: Phase prompt and context snapshot created }
+  /projects/{projectId}/phases/{phaseId}/approve:
+    post:
+      summary: Explicitly approve or reject a phase after prerequisite check (V1.1)
+      parameters:
+        - name: projectId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: phaseId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200': { description: Phase approval recorded }
+        '409': { description: Prerequisite phase not met }
+  /projects/{projectId}/context/snapshots:
+    get:
+      summary: List immutable context snapshots (V1.1)
+      parameters:
+        - name: projectId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200': { description: Snapshot list }
+
+  /ai/providers:
+    get:
+      summary: List enabled AI providers (without secrets)
+      responses:
+        '200': { description: Provider catalog }
+  /ai/models:
+    get:
+      summary: List enabled AI models and capabilities
+      responses:
+        '200': { description: Model catalog }
+  /ai/recommend:
+    post:
+      summary: Recommend suitable model for a task and token budget
+      responses:
+        '200': { description: Model recommendation }
+
+  /usage/quota:
+    get:
+      summary: Get current user quota and remaining allowance
+      responses:
+        '200': { description: Quota status }
+  /usage/history:
+    get:
+      summary: List user token usage records
+      responses:
+        '200': { description: Usage history }
