@@ -5,21 +5,46 @@ import { migrate } from 'drizzle-orm/postgres-js/migrator';
 import postgres from 'postgres';
 import { afterAll, beforeAll, beforeEach, expect, it, describe, vi } from 'vitest';
 import { GET as list, POST as create } from '@/app/api/projects/route';
-import { PATCH as update } from '@/app/api/projects/[projectId]/route';
-import { GET as requirements } from '@/app/api/projects/[projectId]/requirements/route';
+import { GET as getProject, PATCH as update } from '@/app/api/projects/[projectId]/route';
+import {
+  GET as requirements,
+  POST as addRequirement,
+} from '@/app/api/projects/[projectId]/requirements/route';
+import {
+  GET as readRequirement,
+  PATCH as editRequirement,
+} from '@/app/api/projects/[projectId]/requirements/[requirementId]/route';
 import { POST as extract } from '@/app/api/projects/[projectId]/requirements/extract/route';
 import { POST as review } from '@/app/api/projects/[projectId]/requirements/extract/[analysisId]/[code]/route';
 import { POST as answer } from '@/app/api/projects/[projectId]/clarifications/[questionId]/answer/route';
 import { POST as proceed } from '@/app/api/projects/[projectId]/clarifications/continue/route';
-import { GET as decisions } from '@/app/api/projects/[projectId]/decisions/route';
+import {
+  GET as decisions,
+  POST as addDecision,
+} from '@/app/api/projects/[projectId]/decisions/route';
+import { PATCH as editDecision } from '@/app/api/projects/[projectId]/decisions/[decisionId]/route';
+import { GET as getContext } from '@/app/api/projects/[projectId]/context/route';
+import { GET as listDocuments } from '@/app/api/projects/[projectId]/documents/route';
+import { GET as getDocument } from '@/app/api/projects/[projectId]/documents/[documentId]/route';
 import * as schema from '@/infrastructure/db/schema';
 import { AppError } from '@/shared/errors/app-error';
 import { RequirementAnalyzer } from '../application/requirement-analyzer';
 import { requirementEvaluationFixtures as fixtures } from '../application/requirement-evaluation-fixtures';
 import { requirementFixtureProvider } from '../application/requirement-fixture-provider';
 import { WorkspaceService } from '../application/workspace-service';
-import type { Decision, Project, WorkspaceState } from '../domain/workspace-model';
-import type { Continuation } from '../domain/workspace-repository';
+import type {
+  Decision,
+  Project,
+  ProjectDocument,
+  Requirement,
+  WorkspaceState,
+} from '../domain/workspace-model';
+import { emptyBriefDetails } from '../domain/project-planner';
+import type {
+  Continuation,
+  ProjectContext,
+  RequirementRecord,
+} from '../domain/workspace-repository';
 import { DrizzleWorkspaceRepository } from './drizzle-workspace-repository';
 
 vi.mock('server-only', () => ({}));
@@ -113,6 +138,10 @@ describe.skipIf(!url)('Workspace HTTP and PostgreSQL using deterministic AI fixt
 
   beforeEach(() => {
     actor = owner;
+    service = new WorkspaceService(
+      repository,
+      new RequirementAnalyzer(requirementFixtureProvider(fixtures.clear.outputs).provider),
+    );
   });
   afterAll(async () => {
     await pool?.end();
@@ -138,6 +167,7 @@ describe.skipIf(!url)('Workspace HTTP and PostgreSQL using deterministic AI fixt
       await review(request('POST', { action: 'accept', requirement }), reviewCtx),
     );
     expect(accepted.requirements).toMatchObject([requirement]);
+    expect(accepted.requirements[0]?.status).toBe('pending');
     const replayed = await data<WorkspaceState>(
       await review(request('POST', { action: 'accept', requirement }), reviewCtx),
     );
@@ -261,7 +291,7 @@ describe.skipIf(!url)('Workspace HTTP and PostgreSQL using deterministic AI fixt
     const projectCtx = ctx({ projectId: project.id });
     const questionId = analysis.questions[0]!.id;
     actor = outsider;
-    expect((await data<{ projects: Project[] }>(await list())).projects).toEqual([]);
+    expect((await data<{ projects: Project[] }>(await list(request('GET')))).projects).toEqual([]);
     expect((await requirements(request('GET'), projectCtx)).status).toBe(404);
     expect((await extract(request('POST', {}), projectCtx)).status).toBe(404);
     expect(
@@ -278,7 +308,7 @@ describe.skipIf(!url)('Workspace HTTP and PostgreSQL using deterministic AI fixt
     ).toBe(404);
     expect(calls).toHaveLength(4);
     actor = null;
-    expect((await list()).status).toBe(401);
+    expect((await list(request('GET'))).status).toBe(401);
     actor = owner;
 
     const visible = async (userId: string) =>
@@ -320,5 +350,260 @@ describe.skipIf(!url)('Workspace HTTP and PostgreSQL using deterministic AI fixt
     ).toBe(409);
     expect((await extract(request('POST', { expectedRevision: 1 }), projectCtx)).status).toBe(409);
     expect(calls).toHaveLength(4);
+  });
+
+  it('round-trips structured and pasted brief content, protects edits, and archives idempotently', async () => {
+    const briefDetails = {
+      description: 'Catalog data',
+      vision: 'Public inventory',
+      targetUsers: ['Librarians'],
+      platforms: ['Web'],
+      constraints: ['Private data'],
+      goals: ['Find books'],
+    };
+    const created = await create(
+      request('POST', { name: 'Planner', brief: 'Pasted source', briefDetails }),
+    );
+    const { project } = await data<{ project: Project }>(created, 201);
+    const projectCtx = ctx({ projectId: project.id });
+    const got = await data<{ project: Project }>(await getProject(request('GET'), projectCtx));
+    expect(got.project).toMatchObject({ brief: 'Pasted source', briefDetails, archivedAt: null });
+    const before = await data<ProjectContext>(await getContext(request('GET'), projectCtx));
+    expect(before.sourceBrief).toEqual(expect.stringContaining('Public inventory'));
+    expect(before.sourceBrief).toEqual(expect.stringContaining('Pasted source'));
+    const modified = await data<{ project: Project }>(
+      await update(
+        request('PATCH', {
+          briefDetails: { ...briefDetails, goals: ['Find duplicates'] },
+          expectedRevision: 1,
+          expectedUpdatedAt: project.updatedAt,
+        }),
+        projectCtx,
+      ),
+    );
+    expect(modified.project).toMatchObject({ briefRevision: 2, brief: 'Pasted source' });
+    expect(
+      (await update(request('PATCH', { name: 'Stale', expectedRevision: 1 }), projectCtx)).status,
+    ).toBe(409);
+
+    actor = outsider;
+    expect((await getProject(request('GET'), projectCtx)).status).toBe(404);
+    expect((await update(request('PATCH', { status: 'archived' }), projectCtx)).status).toBe(404);
+    actor = owner;
+    const archive = () => update(request('PATCH', { status: 'archived' }), projectCtx);
+    const archived = await data<{ project: Project }>(await archive());
+    expect(archived.project).toMatchObject({
+      status: 'archived',
+      archivedAt: expect.any(String),
+      briefRevision: 2,
+    });
+    expect(await data(await archive())).toEqual(archived);
+    const archivedList = await data<{ projects: Project[] }>(
+      await list(new Request('http://localhost/api/projects?status=archived')),
+    );
+    const activeList = await data<{ projects: Project[] }>(
+      await list(new Request('http://localhost/api/projects?status=active')),
+    );
+    expect(archivedList.projects.map((item) => item.id)).toContain(project.id);
+    expect(activeList.projects.map((item) => item.id)).not.toContain(project.id);
+    expect(
+      (await update(request('PATCH', { name: 'Archived change', expectedRevision: 2 }), projectCtx))
+        .status,
+    ).toBe(409);
+    expect(
+      (await addDecision(request('POST', { topic: 'Archived change' }), projectCtx)).status,
+    ).toBe(409);
+    expect((await getContext(request('GET'), projectCtx)).status).toBe(200);
+  });
+
+  it('tracks requirement states and history, enforces explicit scope, and restricts linked decisions to the project', async () => {
+    const first = await createProject('First');
+    const second = await createProject('Second');
+    const inProject = ctx({ projectId: first.id });
+    const related = await data<{ decision: Decision }>(
+      await addDecision(request('POST', { topic: 'Retention' }), inProject),
+      201,
+    );
+    const foreign = await data<{ decision: Decision }>(
+      await addDecision(request('POST', { topic: 'Foreign' }), ctx({ projectId: second.id })),
+      201,
+    );
+    const fields = {
+      title: 'Retention policy',
+      description: 'Purge on request',
+      category: 'business_rule',
+      priority: 'must',
+    };
+    expect(
+      (
+        await addRequirement(
+          request('POST', { ...fields, decisionId: foreign.decision.id }),
+          inProject,
+        )
+      ).status,
+    ).toBe(404);
+    const initial = await data<{ requirement: Requirement }>(
+      await addRequirement(
+        request('POST', { ...fields, decisionId: related.decision.id }),
+        inProject,
+      ),
+      201,
+    );
+    expect(initial.requirement).toMatchObject({
+      status: 'pending',
+      decisionId: related.decision.id,
+    });
+    const itemCtx = ctx({ projectId: first.id, requirementId: initial.requirement.id });
+    const wrongCtx = ctx({ projectId: second.id, requirementId: initial.requirement.id });
+    expect((await readRequirement(request('GET'), wrongCtx)).status).toBe(404);
+    expect((await editRequirement(request('PATCH', fields), wrongCtx)).status).toBe(404);
+    actor = outsider;
+    expect((await readRequirement(request('GET'), itemCtx)).status).toBe(404);
+    actor = owner;
+    const confirmed = await data<{ requirement: Requirement }>(
+      await editRequirement(
+        request('PATCH', {
+          ...fields,
+          status: 'confirmed',
+          expectedUpdatedAt: initial.requirement.updatedAt,
+        }),
+        itemCtx,
+      ),
+    );
+    expect(confirmed.requirement).toMatchObject({
+      status: 'confirmed',
+      code: initial.requirement.code,
+    });
+    expect(
+      (
+        await editRequirement(
+          request('PATCH', {
+            ...fields,
+            status: 'rejected',
+            expectedUpdatedAt: initial.requirement.updatedAt,
+          }),
+          itemCtx,
+        )
+      ).status,
+    ).toBe(409);
+    await data(
+      await editRequirement(
+        request('PATCH', { ...fields, description: 'Purge after approval' }),
+        itemCtx,
+      ),
+    );
+    const detail = await data<RequirementRecord>(await readRequirement(request('GET'), itemCtx));
+    expect(detail.requirement.status).toBe('pending');
+    expect(
+      detail.history.map(({ current, changedByUserId }) => [current.status, changedByUserId]),
+    ).toEqual([
+      ['pending', owner],
+      ['confirmed', owner],
+      ['pending', owner],
+    ]);
+    await expect(
+      pool`update project_requirement_history set created_at = now() where requirement_id = ${initial.requirement.id}`,
+    ).rejects.toThrow();
+  });
+
+  it('records decision details, marks only dependent drafts stale, and isolates context and documents', async () => {
+    const first = await createProject('First context');
+    const second = await data<{ project: Project }>(
+      await create(
+        request('POST', {
+          name: 'Second',
+          briefDetails: { ...emptyBriefDetails, goals: ['Private goal'] },
+        }),
+      ),
+      201,
+    );
+    const firstCtx = ctx({ projectId: first.id });
+    const secondCtx = ctx({ projectId: second.project.id });
+    const { decision } = await data<{ decision: Decision }>(
+      await addDecision(
+        request('POST', {
+          topic: 'Storage',
+          status: 'Assumed',
+          decisionText: 'Temporary',
+          rationale: 'Initial',
+        }),
+        firstCtx,
+      ),
+      201,
+    );
+    const docIds = [randomUUID(), randomUUID(), randomUUID()] as const;
+    const [draft, approved, foreign] = docIds;
+    await pool`insert into project_documents (id, project_id, doc_type, title, latest_version_number) values (${draft}, ${first.id}, 'prd', 'Draft', 1), (${approved}, ${first.id}, 'prd', 'Approved', 1), (${foreign}, ${second.project.id}, 'prd', 'Foreign', 1)`;
+    await pool`insert into document_versions (document_id, version_number, content_md, review_status) values (${draft}, 1, 'Own draft', 'draft'), (${approved}, 1, 'Own approved', 'approved'), (${foreign}, 1, 'Private version', 'draft')`;
+    await pool`insert into context_items (project_id, item_type, title, content) values (${first.id}, 'note', 'Own note', 'Own detail'), (${second.project.id}, 'note', 'Private note', 'Private detail')`;
+    const action = request('PATCH', {
+      status: 'Confirmed',
+      decisionText: 'Final',
+      rationale: 'Final rationale',
+      impact: 'Architecture',
+      changeReason: 'Review',
+      expectedUpdatedAt: decision.updatedAt,
+    });
+    expect(
+      (
+        await editDecision(
+          request('PATCH', { status: 'Rejected' }),
+          ctx({ projectId: second.project.id, decisionId: decision.id }),
+        )
+      ).status,
+    ).toBe(404);
+    const { decision: edited } = await data<{ decision: Decision }>(
+      await editDecision(action, ctx({ projectId: first.id, decisionId: decision.id })),
+    );
+    expect(edited.history).toMatchObject([
+      {
+        previousStatus: 'Assumed',
+        newStatus: 'Confirmed',
+        previousText: 'Temporary',
+        newText: 'Final',
+        previousDetails: { rationale: 'Initial' },
+        newDetails: { impact: 'Architecture' },
+        changeReason: 'Review',
+        changedByUserId: owner,
+      },
+      { newStatus: 'Assumed' },
+    ]);
+
+    const contextA = await data<ProjectContext>(await getContext(request('GET'), firstCtx));
+    expect(contextA.notes.map((item) => item.title)).toEqual(['Own note']);
+    expect(contextA.decisions.Confirmed).toMatchObject([{ id: decision.id }]);
+    const contextB = await data<ProjectContext>(await getContext(request('GET'), secondCtx));
+    expect(contextB.notes.map((item) => item.title)).toEqual(['Private note']);
+    expect(contextB.decisions.Confirmed).toEqual([]);
+    const { documents } = await data<{ documents: ProjectDocument[] }>(
+      await listDocuments(request('GET'), firstCtx),
+    );
+    expect(documents).toHaveLength(2);
+    expect(documents.find((item) => item.id === draft)).toMatchObject({
+      contextStale: true,
+      latestVersion: { contentMd: 'Own draft' },
+    });
+    expect(documents.find((item) => item.id === approved)?.contextStale).toBe(false);
+    expect(
+      (await getDocument(request('GET'), ctx({ projectId: first.id, documentId: foreign }))).status,
+    ).toBe(404);
+    const authorized = await data<{ document: ProjectDocument }>(
+      await getDocument(request('GET'), ctx({ projectId: second.project.id, documentId: foreign })),
+    );
+    expect(authorized.document).toMatchObject({
+      contextStale: false,
+      latestVersion: { contentMd: 'Private version' },
+    });
+    actor = outsider;
+    expect((await getContext(request('GET'), secondCtx)).status).toBe(404);
+    expect((await listDocuments(request('GET'), secondCtx)).status).toBe(404);
+    expect(
+      (
+        await getDocument(
+          request('GET'),
+          ctx({ projectId: second.project.id, documentId: foreign }),
+        )
+      ).status,
+    ).toBe(404);
   });
 });

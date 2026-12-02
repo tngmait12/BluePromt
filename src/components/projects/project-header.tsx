@@ -1,4 +1,5 @@
 import Link from 'next/link';
+import { Badge } from '@/components/ui/badge';
 import type { Project } from '@/modules/workspace/domain/workspace-model';
 
 export function ProjectHeader({
@@ -6,7 +7,7 @@ export function ProjectHeader({
   current,
 }: {
   project: Project;
-  current: 'overview' | 'requirements' | 'decisions';
+  current: 'overview' | 'requirements' | 'decisions' | 'documents';
 }) {
   const base = `/projects/${project.id}`;
   return (
@@ -17,13 +18,17 @@ export function ProjectHeader({
       >
         Tất cả dự án
       </Link>
-      <h1 className="break-words text-2xl font-bold sm:text-3xl">{project.name}</h1>
+      <div className="flex flex-wrap items-center gap-2">
+        <h1 className="min-w-0 break-words text-2xl font-bold sm:text-3xl">{project.name}</h1>
+        {project.status === 'archived' && <Badge variant="outline">Đã lưu trữ · Chỉ đọc</Badge>}
+      </div>
       <nav aria-label="Điều hướng dự án" className="flex flex-wrap gap-2 border-b pb-3">
         {(
           [
             ['overview', base, 'Tổng quan'],
             ['requirements', `${base}/requirements`, 'Yêu cầu và làm rõ'],
             ['decisions', `${base}/decisions`, 'Nhật ký quyết định'],
+            ['documents', `${base}/documents`, 'Tài liệu'],
           ] as const
         ).map(([tab, href, label]) => (
           <Link

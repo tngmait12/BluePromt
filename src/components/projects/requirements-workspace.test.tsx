@@ -4,17 +4,23 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   getAnalysisReadiness,
+  type Project,
   type ProjectAnalysis,
   type WorkspaceState,
 } from '@/modules/workspace/domain/workspace-model';
+import { emptyBriefDetails } from '@/modules/workspace/domain/project-planner';
 import { RequirementsWorkspace } from './requirements-workspace';
 
-const project = {
+vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
+
+const project: Project = {
   id: 'project',
   name: 'Books',
   brief: 'Show the library catalog.',
+  briefDetails: emptyBriefDetails,
   briefRevision: 1,
   status: 'active',
+  archivedAt: null,
   updatedAt: '2026-12-02T08:00:00Z',
 };
 

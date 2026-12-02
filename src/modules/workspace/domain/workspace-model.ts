@@ -5,6 +5,12 @@ import type {
   SuggestedOption,
   requirementFieldsSchema,
 } from './analysis-schemas';
+import type {
+  BriefDetails,
+  projectStatuses,
+  RequirementInput,
+  RequirementStatus,
+} from './project-planner';
 
 export const decisionStatuses = ['Pending', 'Assumed', 'Confirmed', 'Rejected'] as const;
 export type DecisionStatus = (typeof decisionStatuses)[number];
@@ -16,12 +22,14 @@ export interface RequirementDraft extends ExtractedRequirement {
 }
 
 export type RequirementFields = z.infer<typeof requirementFieldsSchema>;
-export interface Requirement extends Omit<RequirementFields, 'category' | 'priority'> {
+export interface Requirement extends Omit<
+  RequirementInput,
+  'status' | 'decisionId' | 'expectedUpdatedAt'
+> {
   id: string;
   code: string;
-  category: RequirementFields['category'];
-  priority: RequirementFields['priority'];
-  status: string;
+  status: RequirementStatus;
+  decisionId: string | null;
   updatedAt: string;
 }
 
@@ -29,8 +37,10 @@ export interface Project {
   id: string;
   name: string;
   brief: string;
+  briefDetails: BriefDetails;
   briefRevision: number;
-  status: string;
+  status: (typeof projectStatuses)[number];
+  archivedAt: string | null;
   updatedAt: string;
 }
 
@@ -50,20 +60,39 @@ export interface ClarificationAnswer {
 
 export interface Decision {
   id: string;
+  code: string;
   topic: string;
   text: string;
   status: DecisionStatus;
   rationale: string | null;
   impact: string | null;
   isCurrent: boolean;
+  questionId: string | null;
+  updatedAt: string;
   history: {
     id: string;
     previousStatus: string | null;
+    previousText: string | null;
     newStatus: string;
     newText: string;
+    previousDetails: DecisionDetails | null;
+    newDetails: DecisionDetails | null;
+    changeReason: string | null;
     changedByUserId: string;
     createdAt: string;
   }[];
+}
+
+export type DecisionDetails = Pick<Decision, 'topic' | 'rationale' | 'impact'>;
+export type RequirementSnapshot = Omit<Requirement, 'id' | 'code' | 'updatedAt'>;
+
+export interface ProjectDocument {
+  id: string;
+  title: string;
+  docType: string;
+  latestVersionNumber: number;
+  contextStale: boolean;
+  latestVersion: { contentMd: string; reviewStatus: string; createdAt: string } | null;
 }
 
 export interface ClarificationQuestion {

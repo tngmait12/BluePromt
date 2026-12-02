@@ -134,19 +134,20 @@
 
 ### 4.1 `GET /api/projects` & `POST /api/projects`
 - **Auth & AuthZ**: `projects.user_id === session.user.id`.
-- **`GET`** trả `{ projects }` theo thời gian cập nhật giảm dần.
-- **`POST`** nhận `{ name, brief }` và trả `{ project }` với `briefRevision` ban đầu.
+- **`GET`** trả `{ projects }` theo thời gian cập nhật giảm dần. `?status=active|archived` lọc theo trạng thái. Khi bỏ bộ lọc, API trả cả hai trạng thái.
+- **`POST`** nhận `{ name, brief?, briefDetails? }` và trả `{ project }` với `briefRevision` ban đầu. `brief` nhận văn bản dán thủ công. `briefDetails` gồm `description`, `vision` và các mảng `targetUsers`, `platforms`, `constraints`, `goals`.
 
 ### 4.2 `GET /api/projects/{projectId}` & `PATCH /api/projects/{projectId}`
 - **Auth & AuthZ**: Owner via `projects.user_id === session.user.id`.
-- **`PATCH`** nhận `{ name, brief, expectedRevision }`. Khi nội dung brief đổi, server tăng `briefRevision`. Request dựa trên revision cũ nhận `409 CONFLICT_STATE`.
+- **`PATCH`** nhận `{ name?, brief?, briefDetails?, expectedRevision, expectedUpdatedAt? }` để sửa, hoặc `{ status: 'archived' }` để lưu trữ. Khi thay brief có cấu trúc, gửi toàn bộ `briefDetails`. Brief thay đổi làm tăng `briefRevision`. Dữ liệu cũ hoặc thao tác ghi vào dự án đã lưu trữ trả `409 CONFLICT_STATE`. Gọi lại archive trả cùng project và `archivedAt`.
 
 ### 4.3 `/api/projects/{projectId}/requirements`
 - **Auth & AuthZ**: Owner via `projects`.
 - **`GET`** trả `{ project, requirements, analysis, readiness }`. `analysis` và `readiness` có giá trị `null` khi brief hiện tại chưa được phân tích.
-- **`POST .../requirements`**, **`PATCH .../requirements/{requirementId}`** nhận `{ category, title, description, priority }`, trả `{ requirement }`. Server cấp mã ổn định khi tạo mới.
+- **`POST .../requirements`**, **`PATCH .../requirements/{requirementId}`** nhận `{ category, title, description, priority, status?, decisionId?, expectedUpdatedAt? }`, trả `{ requirement }`. `status` nhận `pending`, `assumed`, `confirmed` hoặc `rejected`. Server cấp mã ổn định, kiểm tra `decisionId` thuộc cùng project và dùng `null` khi bỏ liên kết.
+- **`GET .../requirements/{requirementId}`** trả `{ requirement, history }` với nội dung trước và sau, người thay đổi và thời điểm.
 - **`POST .../requirements/extract`** nhận `{ locale?: 'vi'|'en', expectedRevision?: number }`. Chạy các tác vụ phân tích trên brief đã lưu và trả cấu trúc như `GET`. Kết quả cho cùng revision được dùng lại.
-- **`POST .../requirements/extract/{analysisId}/{code}`** nhận `{ action: 'accept', requirement: { category, title, description, priority } }` hoặc `{ action: 'discard' }`. Accept lưu item đã duyệt vào project. Cả hai thao tác trả cấu trúc như `GET`.
+- **`POST .../requirements/extract/{analysisId}/{code}`** nhận `{ action: 'accept', requirement: { category, title, description, priority } }` hoặc `{ action: 'discard' }`. Accept lưu item với `pending`, hoặc `assumed` cho nhóm giả định. Cả hai thao tác trả cấu trúc như `GET`.
 
 ### 4.4 `/api/projects/{projectId}/clarifications`
 - **Auth & AuthZ**: Owner via `projects`.
@@ -154,14 +155,19 @@
 - **`POST .../{questionId}/answer`** nhận `{ resolutionStatus: 'Confirmed'|'Assumed'|'Rejected', expectedAnswerId: UUID|null, answerText?: string, suggestionId?: UUID }`. `Confirmed` cần câu trả lời hoặc phương án thuộc chính câu hỏi. `Assumed` chỉ dùng cho câu hỏi tùy chọn. Server lấy actor từ session và ghi answer, decision và history trong một transaction.
 - **`POST .../continue`** nhận `{ analysisId, useDefaults }`. Trả `{ analysisId, readiness, context }` khi các câu hỏi bắt buộc đã `Confirmed`. `useDefaults: true` ghi các mặc định còn `Pending` thành `Assumed`. Khi còn blocker, trả `409 PREREQUISITE_NOT_MET` kèm các ID câu hỏi cần xác nhận.
 
-### 4.5 `GET /api/projects/{projectId}/decisions`
+### 4.5 `/api/projects/{projectId}/decisions`
 - **Auth & AuthZ**: Owner via `projects`.
-- Trả `{ project, decisions }` kèm lịch sử append-only và cờ `isCurrent` cho quyết định từ brief hiện tại. Trang Decisions lọc theo trạng thái.
-- Prompt 18 cập nhật quyết định qua `/clarifications/{questionId}/answer`. API chỉnh sửa quyết định độc lập và cập nhật `context_stale` thuộc luồng Project Planner và Context.
+- **`GET`** trả `{ project, decisions }` kèm lịch sử append-only và cờ `isCurrent` cho quyết định từ brief hiện tại. Trang Decisions lọc theo trạng thái.
+- **`POST`** nhận `{ topic, decisionText?, status?, rationale?, impact?, changeReason? }`. Trạng thái mặc định là `Pending`.
+- **`PATCH .../decisions/{decisionId}`** nhận các trường tương tự dưới dạng tùy chọn và `expectedUpdatedAt?`. `Confirmed` yêu cầu nội dung. Cả hai thao tác ghi trả `{ decision }` kèm `history`. Sửa nội dung hoặc chủ đề đã xác nhận mà bỏ `status` đưa quyết định về `Pending`.
+- Quyết định từ câu hỏi làm rõ cập nhật qua `/clarifications/{questionId}/answer` để đồng bộ câu trả lời, lịch sử và continuation.
 
-### 4.6 `GET /api/projects/{projectId}/documents`
+### 4.6 `GET /api/projects/{projectId}/documents` và `GET .../documents/{documentId}`
 - **Auth & AuthZ**: Owner via `projects`.
-- **Success (`200`)**: Danh sách `project_documents` kèm `latestVersionNumber`, `contextStale` và nội dung version mới nhất.
+- Trả `{ project, documents }` hoặc `{ project, document }`. Tài liệu có `latestVersionNumber`, `contextStale` và `latestVersion` gồm nội dung, trạng thái duyệt và thời điểm tạo. ID thuộc project khác trả `404`.
+
+### 4.7 `GET /api/projects/{projectId}/context`
+- Trả `{ project, sourceBrief, readiness, requirements, decisions, notes }` từ cùng một project của actor. Yêu cầu và quyết định được nhóm theo trạng thái. Chỉ đọc ghi chú đang hoạt động và quyết định làm rõ của brief hiện hành.
 
 ---
 

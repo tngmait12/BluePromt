@@ -1,13 +1,45 @@
 import type { RequirementAnalyzer } from './requirement-analyzer';
 import type { WorkspaceRepository } from '../domain/workspace-repository';
 import { AppError } from '@/shared/errors/app-error';
-import { workspaceConflict } from '../domain/workspace-contract';
+import { parseWorkspaceInput, workspaceConflict } from '../domain/workspace-contract';
+import { projectBriefSchema } from '../domain/analysis-schemas';
+import {
+  assembleBrief,
+  emptyBriefDetails,
+  type ProjectCreate,
+  type ProjectUpdate,
+} from '../domain/project-planner';
 
 export class WorkspaceService {
   constructor(
     private readonly repository: WorkspaceRepository,
     private readonly analyzer: RequirementAnalyzer,
   ) {}
+
+  async createProject(actorId: string, input: ProjectCreate) {
+    parseWorkspaceInput(
+      projectBriefSchema,
+      assembleBrief(input.brief ?? '', input.briefDetails ?? emptyBriefDetails),
+    );
+    return this.repository.createProject(actorId, input);
+  }
+
+  async updateProject(
+    actorId: string,
+    projectId: string,
+    input: ProjectUpdate | { status: 'archived' },
+  ) {
+    if ('status' in input) return this.repository.archiveProject(actorId, projectId);
+    const project = await this.repository.getProject(actorId, projectId);
+    parseWorkspaceInput(
+      projectBriefSchema,
+      assembleBrief(input.brief ?? project.brief, input.briefDetails ?? project.briefDetails),
+    );
+    return this.repository.updateProject(actorId, projectId, {
+      ...input,
+      expectedUpdatedAt: input.expectedUpdatedAt ?? project.updatedAt,
+    });
+  }
 
   async extract(
     actorId: string,
@@ -16,7 +48,8 @@ export class WorkspaceService {
     signal?: AbortSignal,
   ) {
     const state = await this.repository.getWorkspace(actorId, projectId);
-    const { brief, briefRevision, status } = state.project;
+    const { briefRevision, status } = state.project;
+    const brief = assembleBrief(state.project.brief, state.project.briefDetails);
     if (
       status === 'archived' ||
       (input.expectedRevision !== undefined && input.expectedRevision !== briefRevision)

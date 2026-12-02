@@ -36,6 +36,13 @@
       "when": 1796208287443,
       "tag": "0004_requirement_analyzer",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1796210184426,
+      "tag": "0005_project_planner",
+      "breakpoints": true
     }
   ]
 }

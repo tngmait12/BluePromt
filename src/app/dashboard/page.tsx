@@ -1,4 +1,4 @@
-import { desc, eq } from 'drizzle-orm';
+import { and, desc, eq } from 'drizzle-orm';
 import { redirect } from 'next/navigation';
 import { AppShell } from '@/components/workspace/app-shell';
 import { DashboardView, type DashboardSummaryItem } from '@/components/workspace/dashboard-view';
@@ -60,7 +60,7 @@ export default async function DashboardPage() {
         updatedAt: projects.updatedAt,
       })
       .from(projects)
-      .where(eq(projects.userId, actor.userId))
+      .where(and(eq(projects.userId, actor.userId), eq(projects.status, 'active')))
       .orderBy(desc(projects.updatedAt))
       .limit(5);
 

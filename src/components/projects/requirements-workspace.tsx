@@ -1,15 +1,24 @@
 'use client';
 
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { useState, type MouseEvent } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { requirementCategories } from '@/modules/workspace/domain/analysis-schemas';
-import type { RequirementFields, WorkspaceState } from '@/modules/workspace/domain/workspace-model';
+import {
+  assembleBrief,
+  requirementStatuses,
+  type RequirementInput,
+  type RequirementStatus,
+} from '@/modules/workspace/domain/project-planner';
+import type { Decision, WorkspaceState } from '@/modules/workspace/domain/workspace-model';
 import type { Continuation } from '@/modules/workspace/domain/workspace-repository';
 import { ClarificationCard } from './clarification-card';
 import { workspaceRequest } from './project-client';
-import { categoryLabels, RequirementEditor } from './requirement-editor';
+import { categoryLabels, RequirementEditor, requirementStatusLabels } from './requirement-editor';
+import { RequirementHistory } from './requirement-history';
+import { fieldClass } from './project-brief-form';
 
 const issueLabels = {
   missing_information: 'Thiếu thông tin',
@@ -21,16 +30,30 @@ const issueLabels = {
 
 type Panel = 'requirements' | 'clarifications';
 
-export function RequirementsWorkspace({ initial }: { initial: WorkspaceState }) {
+export function RequirementsWorkspace({
+  initial,
+  decisions = [],
+  initialPanel = 'requirements',
+}: {
+  initial: WorkspaceState;
+  decisions?: Pick<Decision, 'id' | 'topic' | 'status'>[];
+  initialPanel?: Panel;
+}) {
+  const router = useRouter();
   const [state, setState] = useState(initial);
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
   const [continuation, setContinuation] = useState<Continuation | null>(null);
   const [newRequirement, setNewRequirement] = useState(0);
-  const [panel, setPanel] = useState<Panel>('requirements');
+  const [panel, setPanel] = useState<Panel>(initialPanel);
+  const [statusFilter, setStatusFilter] = useState<RequirementStatus | ''>('');
   const { project, analysis, readiness, requirements } = state;
   const base = `/api/projects/${project.id}`;
   const disabled = Boolean(busy) || project.status === 'archived';
+  const hasBrief = Boolean(assembleBrief(project.brief, project.briefDetails));
+  const visibleRequirements = statusFilter
+    ? requirements.filter((item) => item.status === statusFilter)
+    : requirements;
 
   function reveal(event: MouseEvent<HTMLAnchorElement>, targetPanel: Panel) {
     const id = event.currentTarget.hash.slice(1);
@@ -58,9 +81,10 @@ export function RequirementsWorkspace({ initial }: { initial: WorkspaceState }) 
   }
 
   function change(path: string, input: object, label = 'Đang lưu…') {
-    return run(label, async () =>
-      setState(await workspaceRequest<WorkspaceState>(base + path, 'POST', input)),
-    );
+    return run(label, async () => {
+      setState(await workspaceRequest<WorkspaceState>(base + path, 'POST', input));
+      if (path === '/requirements/extract' || path.startsWith('/clarifications/')) router.refresh();
+    });
   }
 
   function proceed(useDefaults: boolean) {
@@ -73,10 +97,11 @@ export function RequirementsWorkspace({ initial }: { initial: WorkspaceState }) 
       );
       setState(await workspaceRequest<WorkspaceState>(base + '/requirements', 'GET'));
       setContinuation(result);
+      if (useDefaults) router.refresh();
     });
   }
 
-  function saveRequirement(input: RequirementFields, id?: string) {
+  function saveRequirement(input: RequirementInput, id?: string) {
     return run('Đang lưu yêu cầu…', async () => {
       await workspaceRequest(
         base + '/requirements' + (id ? `/${id}` : ''),
@@ -93,7 +118,7 @@ export function RequirementsWorkspace({ initial }: { initial: WorkspaceState }) 
       <div className="flex flex-wrap items-center gap-3">
         {!analysis && (
           <Button
-            disabled={disabled || !project.brief.trim()}
+            disabled={disabled || !hasBrief}
             onClick={() =>
               change(
                 '/requirements/extract',
@@ -118,7 +143,7 @@ export function RequirementsWorkspace({ initial }: { initial: WorkspaceState }) 
             {readiness.status}
           </Badge>
         )}
-        {!project.brief.trim() && (
+        {!hasBrief && project.status === 'active' && (
           <Link href={`/projects/${project.id}`} className="text-sm underline underline-offset-4">
             Nhập brief
           </Link>
@@ -304,35 +329,67 @@ export function RequirementsWorkspace({ initial }: { initial: WorkspaceState }) 
           })}
           <section className="space-y-2">
             <h3 className="text-sm font-semibold">Đã lưu vào dự án</h3>
-            {!requirements.length && (
+            {requirements.length > 0 && (
+              <label className="block space-y-1 text-sm">
+                <span>Lọc yêu cầu theo trạng thái</span>
+                <select
+                  className={fieldClass}
+                  value={statusFilter}
+                  onChange={(event) =>
+                    setStatusFilter(event.target.value as RequirementStatus | '')
+                  }
+                >
+                  <option value="">Tất cả trạng thái</option>
+                  {requirementStatuses.map((value) => (
+                    <option key={value} value={value}>
+                      {requirementStatusLabels[value]}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+            {!visibleRequirements.length && (
               <p className="text-sm text-muted-foreground">Chưa có yêu cầu đã lưu.</p>
             )}
-            {requirements.map((item) => (
+            {visibleRequirements.map((item) => (
               <details key={item.id} className="rounded-lg border bg-card p-3">
                 <summary className="cursor-pointer break-words text-sm font-medium">
-                  {item.title} · {categoryLabels[item.category]}
-                  {item.category === 'assumption' && ' · Assumed'}
+                  {item.title} · {categoryLabels[item.category]} ·{' '}
+                  {requirementStatusLabels[item.status]}
                 </summary>
-                <div className="mt-3">
-                  <RequirementEditor
-                    key={item.updatedAt}
-                    item={item}
-                    onSave={(input) => saveRequirement(input, item.id)}
-                    disabled={disabled}
+                <div className="mt-3 space-y-3">
+                  {project.status === 'active' ? (
+                    <RequirementEditor
+                      key={item.updatedAt}
+                      item={item}
+                      planner={decisions}
+                      onSave={(input) => saveRequirement(input, item.id)}
+                      disabled={disabled}
+                    />
+                  ) : (
+                    <p className="whitespace-pre-wrap break-words text-sm">{item.description}</p>
+                  )}
+                  <RequirementHistory
+                    key={`history-${item.updatedAt}`}
+                    projectId={project.id}
+                    requirementId={item.id}
                   />
                 </div>
               </details>
             ))}
-            <details className="rounded-lg border bg-card p-3">
-              <summary className="cursor-pointer text-sm font-medium">Thêm yêu cầu</summary>
-              <div className="mt-3">
-                <RequirementEditor
-                  key={newRequirement}
-                  disabled={disabled}
-                  onSave={saveRequirement}
-                />
-              </div>
-            </details>
+            {project.status === 'active' && (
+              <details className="rounded-lg border bg-card p-3">
+                <summary className="cursor-pointer text-sm font-medium">Thêm yêu cầu</summary>
+                <div className="mt-3">
+                  <RequirementEditor
+                    key={newRequirement}
+                    disabled={disabled}
+                    planner={decisions}
+                    onSave={saveRequirement}
+                  />
+                </div>
+              </details>
+            )}
           </section>
         </section>
 

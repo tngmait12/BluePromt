@@ -2,6 +2,7 @@ import { sql } from 'drizzle-orm';
 import {
   boolean,
   check,
+  foreignKey,
   index,
   integer,
   jsonb,
@@ -15,8 +16,11 @@ import { userProfiles } from './identity';
 import type { AnalysisIssue } from '@/modules/workspace/domain/analysis-schemas';
 import type {
   AnalysisTaskMetadata,
+  DecisionDetails,
   RequirementDraft,
+  RequirementSnapshot,
 } from '@/modules/workspace/domain/workspace-model';
+import { emptyBriefDetails, type BriefDetails } from '@/modules/workspace/domain/project-planner';
 
 export const projects = pgTable(
   'projects',
@@ -27,8 +31,10 @@ export const projects = pgTable(
       .references(() => userProfiles.id, { onDelete: 'cascade' }),
     name: text('name').notNull(),
     brief: text('brief').notNull().default(''),
+    briefDetails: jsonb('brief_details').$type<BriefDetails>().notNull().default(emptyBriefDetails),
     briefRevision: integer('brief_revision').notNull().default(1),
     status: text('status').notNull().default('active'),
+    archivedAt: timestamp('archived_at', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
@@ -67,14 +73,49 @@ export const projectRequirements = pgTable(
     description: text('description').notNull(),
     category: text('category').notNull().default('functional'),
     priority: text('priority').notNull(),
-    status: text('status').notNull().default('draft'),
+    status: text('status').notNull().default('pending'),
+    decisionId: uuid('decision_id'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [
     check('chk_proj_req_priority', sql`${table.priority} IN ('must', 'should', 'could', 'wont')`),
+    check(
+      'chk_proj_req_status',
+      sql`${table.status} IN ('pending', 'assumed', 'confirmed', 'rejected')`,
+    ),
+    foreignKey({
+      name: 'fk_requirement_same_project_decision',
+      columns: [table.projectId, table.decisionId],
+      foreignColumns: [projectDecisions.projectId, projectDecisions.id],
+    }),
     uniqueIndex('uq_proj_req_code').on(table.projectId, table.code),
     index('idx_proj_req_project').on(table.projectId, table.priority),
+  ],
+);
+
+export const projectRequirementHistory = pgTable(
+  'project_requirement_history',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    requirementId: uuid('requirement_id').notNull(),
+    previous: jsonb('previous').$type<RequirementSnapshot>(),
+    current: jsonb('current').$type<RequirementSnapshot>().notNull(),
+    changedByUserId: uuid('changed_by_user_id').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    foreignKey({
+      name: 'fk_requirement_history_requirement',
+      columns: [table.requirementId],
+      foreignColumns: [projectRequirements.id],
+    }).onDelete('cascade'),
+    foreignKey({
+      name: 'fk_requirement_history_actor',
+      columns: [table.changedByUserId],
+      foreignColumns: [userProfiles.id],
+    }).onDelete('restrict'),
+    index('idx_project_requirement_history_lookup').on(table.requirementId, table.createdAt),
   ],
 );
 
@@ -160,6 +201,7 @@ export const projectDecisions = pgTable(
       sql`${table.status} IN ('Confirmed', 'Assumed', 'Pending', 'Rejected')`,
     ),
     uniqueIndex('uq_project_decisions_code').on(table.projectId, table.code),
+    uniqueIndex('uq_project_decisions_project_id').on(table.projectId, table.id),
     uniqueIndex('uq_project_decisions_question').on(table.questionId),
   ],
 );
@@ -175,6 +217,8 @@ export const decisionHistory = pgTable(
     newStatus: text('new_status').notNull(),
     previousText: text('previous_text'),
     newText: text('new_text').notNull(),
+    previousDetails: jsonb('previous_details').$type<DecisionDetails>(),
+    newDetails: jsonb('new_details').$type<DecisionDetails>(),
     changedByUserId: uuid('changed_by_user_id')
       .notNull()
       .references(() => userProfiles.id, { onDelete: 'restrict' }),

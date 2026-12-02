@@ -1,12 +1,57 @@
 import { z } from 'zod/v4';
 import { AppError } from '@/shared/errors/app-error';
-import { projectBriefSchema, requirementFieldsSchema } from './analysis-schemas';
+import { requirementFieldsSchema } from './analysis-schemas';
+import { projectInputFields, projectStatuses } from './project-planner';
+import { decisionStatuses } from './workspace-model';
 
-const projectName = z.string().trim().min(1).max(120);
-export const projectCreateSchema = z.strictObject({ name: projectName, brief: projectBriefSchema });
-export const projectUpdateSchema = projectCreateSchema.extend({
-  expectedRevision: z.number().int().positive(),
+export const projectCreateSchema = z.strictObject({
+  name: projectInputFields.name,
+  brief: projectInputFields.brief.optional(),
+  briefDetails: projectInputFields.briefDetails.optional(),
 });
+export const projectPatchSchema = z.union([
+  z.strictObject({ status: z.literal('archived') }),
+  projectCreateSchema
+    .partial()
+    .extend({
+      expectedRevision: z.number().int().positive(),
+      expectedUpdatedAt: z.iso.datetime().optional(),
+    })
+    .refine(
+      (value) =>
+        value.name !== undefined || value.brief !== undefined || value.briefDetails !== undefined,
+      'Provide project fields to update.',
+    ),
+]);
+export const projectListStatusSchema = z.enum(projectStatuses).optional();
+
+const decisionFields = z.strictObject({
+  topic: z.string().trim().min(1).max(300),
+  decisionText: z.string().trim().max(3000),
+  status: z.enum(decisionStatuses),
+  rationale: z.string().trim().max(1200).nullable(),
+  impact: z.string().trim().max(1200).nullable(),
+});
+const changeReason = z.string().trim().max(600).optional();
+export const decisionCreateSchema = decisionFields.extend({
+  decisionText: decisionFields.shape.decisionText.default(''),
+  status: decisionFields.shape.status.default('Pending'),
+  rationale: decisionFields.shape.rationale.default(null),
+  impact: decisionFields.shape.impact.default(null),
+  changeReason,
+});
+export const decisionUpdateSchema = decisionFields
+  .partial()
+  .extend({
+    changeReason,
+    expectedUpdatedAt: z.iso.datetime().optional(),
+  })
+  .refine(
+    (value) => Object.keys(decisionFields.shape).some((key) => key in value),
+    'Provide decision fields to update.',
+  );
+export type DecisionCreate = z.infer<typeof decisionCreateSchema>;
+export type DecisionUpdate = z.infer<typeof decisionUpdateSchema>;
 export const extractRequestSchema = z.strictObject({
   locale: z.enum(['vi', 'en']).default('vi'),
   expectedRevision: z.number().int().positive().optional(),

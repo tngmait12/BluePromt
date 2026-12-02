@@ -1,4 +1,4 @@
-import { requirementFieldsSchema } from '@/modules/workspace/domain/analysis-schemas';
+import { plannerRequirementSchema } from '@/modules/workspace/domain/project-planner';
 import { idSchema, parseWorkspaceInput } from '@/modules/workspace/domain/workspace-contract';
 import {
   readWorkspaceBody,
@@ -23,7 +23,7 @@ export async function POST(
       requirement: await repository.saveRequirement(
         actorId,
         parseWorkspaceInput(idSchema, (await params).projectId),
-        await readWorkspaceBody(request, requirementFieldsSchema),
+        await readWorkspaceBody(request, plannerRequirementSchema),
       ),
     }),
     201,

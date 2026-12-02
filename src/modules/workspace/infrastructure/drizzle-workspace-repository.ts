@@ -1,20 +1,36 @@
 import 'server-only';
 import { randomUUID } from 'node:crypto';
-import { and, asc, desc, eq, inArray } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, notExists } from 'drizzle-orm';
 import { getDb, type Database } from '@/infrastructure/db/client';
 import {
   clarificationAnswers,
   clarificationQuestions,
+  contextItems,
   decisionHistory,
+  documentVersions,
   projectAnalyses,
   projectDecisions,
+  projectDocuments,
+  projectRequirementHistory,
   projectRequirements,
   projectSuggestions,
   projects,
 } from '@/infrastructure/db/schema';
 import { AppError } from '@/shared/errors/app-error';
-import type { AnswerRequest, ReviewRequirement } from '../domain/workspace-contract';
+import type {
+  AnswerRequest,
+  DecisionCreate,
+  DecisionUpdate,
+  ReviewRequirement,
+} from '../domain/workspace-contract';
 import { workspaceConflict, workspaceNotFound } from '../domain/workspace-contract';
+import {
+  assembleBrief,
+  emptyBriefDetails,
+  type ProjectCreate,
+  type ProjectUpdate,
+  type RequirementInput,
+} from '../domain/project-planner';
 import {
   getAnalysisReadiness,
   type AnalysisDraft,
@@ -22,13 +38,20 @@ import {
   type ClarificationQuestion,
   type Decision,
   type DecisionStatus,
+  type DecisionDetails,
   type Project,
   type ProjectAnalysis,
+  type ProjectDocument,
   type Requirement,
-  type RequirementFields,
+  type RequirementSnapshot,
   type WorkspaceState,
 } from '../domain/workspace-model';
-import type { Continuation, WorkspaceRepository } from '../domain/workspace-repository';
+import type {
+  Continuation,
+  ProjectContext,
+  RequirementRecord,
+  WorkspaceRepository,
+} from '../domain/workspace-repository';
 
 type Transaction = Parameters<Parameters<Database['transaction']>[0]>[0];
 type ProjectRow = typeof projects.$inferSelect;
@@ -36,22 +59,212 @@ type ProjectRow = typeof projects.$inferSelect;
 const decisionCode = (questionId: string) => `CLAR-${questionId}`;
 
 function toProject(row: ProjectRow): Project {
-  const { id, name, brief, briefRevision, status, updatedAt } = row;
-  return { id, name, brief, briefRevision, status, updatedAt: updatedAt.toISOString() };
+  const { id, name, brief, briefDetails, briefRevision, status, updatedAt, archivedAt } = row;
+  return {
+    id,
+    name,
+    brief,
+    briefDetails,
+    briefRevision,
+    status: status as Project['status'],
+    updatedAt: updatedAt.toISOString(),
+    archivedAt: archivedAt?.toISOString() ?? null,
+  };
 }
 
 function toRequirement(row: typeof projectRequirements.$inferSelect): Requirement {
-  const { id, code, category, title, description, priority, status, updatedAt } = row;
+  const { id, code, updatedAt } = row;
+  return { id, code, ...requirementSnapshot(row), updatedAt: updatedAt.toISOString() };
+}
+
+function requirementSnapshot(row: typeof projectRequirements.$inferSelect): RequirementSnapshot {
+  const { category, title, description, priority, status, decisionId } = row;
   return {
-    id,
-    code,
     title,
     description,
-    status,
-    updatedAt: updatedAt.toISOString(),
-    category: category as RequirementFields['category'],
-    priority: priority as RequirementFields['priority'],
+    status: status as Requirement['status'],
+    category: category as Requirement['category'],
+    priority: priority as Requirement['priority'],
+    decisionId,
   };
+}
+
+function nextTimestamp(previous: Date) {
+  return new Date(Math.max(Date.now(), previous.getTime() + 1));
+}
+
+function checkModification(expected: string | undefined, current: Date) {
+  if (expected !== undefined && expected !== current.toISOString()) {
+    workspaceConflict('Dữ liệu đã thay đổi. Hãy tải lại trước khi lưu.');
+  }
+}
+
+async function markDocumentsStale(tx: Transaction, projectId: string) {
+  await tx
+    .update(projectDocuments)
+    .set({ contextStale: true })
+    .where(
+      and(
+        eq(projectDocuments.projectId, projectId),
+        eq(projectDocuments.contextStale, false),
+        notExists(
+          tx
+            .select({ id: documentVersions.id })
+            .from(documentVersions)
+            .where(
+              and(
+                eq(documentVersions.documentId, projectDocuments.id),
+                eq(documentVersions.versionNumber, projectDocuments.latestVersionNumber),
+                eq(documentVersions.reviewStatus, 'approved'),
+              ),
+            ),
+        ),
+      ),
+    );
+}
+
+type DecisionRow = typeof projectDecisions.$inferSelect;
+type DecisionEvent = typeof decisionHistory.$inferSelect;
+
+function decisionDetails(row: DecisionRow): DecisionDetails {
+  return { topic: row.topic, rationale: row.rationale, impact: row.impact };
+}
+
+function validateDecision(status: DecisionStatus, text: string) {
+  if (status === 'Confirmed' && !text) {
+    throw new AppError({
+      code: 'VALIDATION_ERROR',
+      statusCode: 400,
+      message: 'Nhập nội dung quyết định trước khi xác nhận.',
+    });
+  }
+}
+
+function toDecisionHistory(row: DecisionEvent): Decision['history'][number] {
+  const {
+    id,
+    previousStatus,
+    newStatus,
+    previousText,
+    newText,
+    previousDetails,
+    newDetails,
+    changedByUserId,
+    changeReason,
+    createdAt,
+  } = row;
+  return {
+    id,
+    previousStatus,
+    newStatus,
+    previousText,
+    newText,
+    previousDetails,
+    newDetails,
+    changedByUserId,
+    changeReason,
+    createdAt: createdAt.toISOString(),
+  };
+}
+
+function toDecision(row: DecisionRow, history: Decision['history'], isCurrent = true): Decision {
+  return {
+    id: row.id,
+    code: row.code,
+    questionId: row.questionId,
+    ...decisionDetails(row),
+    text: row.decisionText,
+    status: row.status as DecisionStatus,
+    updatedAt: row.updatedAt.toISOString(),
+    history,
+    isCurrent,
+  };
+}
+
+async function appendDecisionHistory(
+  tx: Transaction,
+  actorId: string,
+  previous: DecisionRow | null,
+  current: DecisionRow,
+  changeReason?: string,
+) {
+  await tx.insert(decisionHistory).values({
+    decisionId: current.id,
+    changedByUserId: actorId,
+    changeReason: changeReason || null,
+    previousStatus: previous?.status ?? null,
+    newStatus: current.status,
+    previousText: previous?.decisionText ?? null,
+    newText: current.decisionText,
+    previousDetails: previous ? decisionDetails(previous) : null,
+    newDetails: decisionDetails(current),
+    createdAt: current.updatedAt,
+  });
+}
+
+function readDecisionHistory(tx: Transaction, ids: string[]) {
+  return tx
+    .select()
+    .from(decisionHistory)
+    .where(inArray(decisionHistory.decisionId, ids))
+    .orderBy(desc(decisionHistory.createdAt), desc(decisionHistory.id));
+}
+
+function readDecisions(tx: Transaction, projectId: string) {
+  return tx
+    .select({ decision: projectDecisions, analysisId: clarificationQuestions.analysisId })
+    .from(projectDecisions)
+    .leftJoin(
+      clarificationQuestions,
+      and(
+        eq(projectDecisions.questionId, clarificationQuestions.id),
+        eq(clarificationQuestions.projectId, projectId),
+      ),
+    )
+    .where(eq(projectDecisions.projectId, projectId))
+    .orderBy(desc(projectDecisions.updatedAt), asc(projectDecisions.id));
+}
+
+async function readDocuments(
+  tx: Transaction,
+  projectId: string,
+  documentId?: string,
+): Promise<ProjectDocument[]> {
+  const rows = await tx
+    .select({
+      document: projectDocuments,
+      version: {
+        contentMd: documentVersions.contentMd,
+        reviewStatus: documentVersions.reviewStatus,
+        createdAt: documentVersions.createdAt,
+      },
+    })
+    .from(projectDocuments)
+    .leftJoin(
+      documentVersions,
+      and(
+        eq(documentVersions.documentId, projectDocuments.id),
+        eq(documentVersions.versionNumber, projectDocuments.latestVersionNumber),
+      ),
+    )
+    .where(
+      and(
+        eq(projectDocuments.projectId, projectId),
+        documentId ? eq(projectDocuments.id, documentId) : undefined,
+      ),
+    )
+    .orderBy(desc(projectDocuments.updatedAt), asc(projectDocuments.id));
+  return rows.map(({ document, version }) => {
+    const { id, title, docType, latestVersionNumber, contextStale } = document;
+    return {
+      id,
+      title,
+      docType,
+      latestVersionNumber,
+      contextStale,
+      latestVersion: version ? { ...version, createdAt: version.createdAt.toISOString() } : null,
+    };
+  });
 }
 
 function toAnswer(answer: typeof clarificationAnswers.$inferSelect): ClarificationAnswer {
@@ -192,7 +405,7 @@ async function recordAnswer(
       and(eq(projectDecisions.projectId, project.id), eq(projectDecisions.questionId, question.id)),
     );
   if (!decision) workspaceConflict('Câu hỏi hiện không có quyết định để cập nhật.');
-  const createdAt = new Date(Math.max(Date.now(), decision.updatedAt.getTime() + 1));
+  const createdAt = nextTimestamp(decision.updatedAt);
   await tx.insert(clarificationAnswers).values({
     questionId: question.id,
     answerText,
@@ -204,42 +417,47 @@ async function recordAnswer(
     .update(clarificationQuestions)
     .set({ status: status === 'Rejected' ? 'dismissed' : 'answered' })
     .where(eq(clarificationQuestions.id, question.id));
-  await tx
+  const [updated] = await tx
     .update(projectDecisions)
     .set({ decisionText: answerText, status, updatedAt: createdAt })
-    .where(eq(projectDecisions.id, decision.id));
-  await tx.insert(decisionHistory).values({
-    decisionId: decision.id,
-    previousStatus: decision.status,
-    newStatus: status,
-    previousText: decision.decisionText,
-    newText: answerText,
-    changedByUserId: actorId,
-    createdAt,
-  });
+    .where(eq(projectDecisions.id, decision.id))
+    .returning();
+  await appendDecisionHistory(tx, actorId, decision, updated ?? workspaceNotFound());
+  await markDocumentsStale(tx, project.id);
 }
 
 export class DrizzleWorkspaceRepository implements WorkspaceRepository {
   constructor(private readonly db: Database = getDb()) {}
 
-  async listProjects(actorId: string) {
+  async listProjects(actorId: string, status?: Project['status']) {
     const rows = await this.db
       .select({
         id: projects.id,
         name: projects.name,
         status: projects.status,
+        archivedAt: projects.archivedAt,
         updatedAt: projects.updatedAt,
       })
       .from(projects)
-      .where(eq(projects.userId, actorId))
+      .where(and(eq(projects.userId, actorId), status ? eq(projects.status, status) : undefined))
       .orderBy(desc(projects.updatedAt), asc(projects.id));
-    return rows.map((row) => ({ ...row, updatedAt: row.updatedAt.toISOString() }));
+    return rows.map((row) => ({
+      ...row,
+      status: row.status as Project['status'],
+      updatedAt: row.updatedAt.toISOString(),
+      archivedAt: row.archivedAt?.toISOString() ?? null,
+    }));
   }
 
-  async createProject(actorId: string, input: { name: string; brief: string }) {
+  async createProject(actorId: string, input: ProjectCreate) {
     const [row] = await this.db
       .insert(projects)
-      .values({ ...input, userId: actorId })
+      .values({
+        name: input.name,
+        brief: input.brief ?? '',
+        briefDetails: input.briefDetails ?? emptyBriefDetails,
+        userId: actorId,
+      })
       .returning();
     if (!row)
       throw new AppError({
@@ -250,28 +468,59 @@ export class DrizzleWorkspaceRepository implements WorkspaceRepository {
     return toProject(row);
   }
 
-  async updateProject(
-    actorId: string,
-    projectId: string,
-    input: { name: string; brief: string; expectedRevision: number },
-  ) {
+  async updateProject(actorId: string, projectId: string, input: ProjectUpdate) {
     return this.db.transaction(async (tx) => {
       const project = await ownedProject(tx, actorId, projectId, 'update');
       requireActive(project);
       if (project.briefRevision !== input.expectedRevision)
         workspaceConflict('Brief đã được cập nhật. Hãy tải lại dự án.');
+      checkModification(input.expectedUpdatedAt, project.updatedAt);
+      const name = input.name ?? project.name;
+      const brief = input.brief ?? project.brief;
+      const briefDetails = input.briefDetails ?? project.briefDetails;
+      const briefChanged =
+        brief !== project.brief ||
+        (Object.keys(emptyBriefDetails) as (keyof typeof emptyBriefDetails)[]).some(
+          (field) =>
+            JSON.stringify(briefDetails[field]) !== JSON.stringify(project.briefDetails[field]),
+        );
+      if (!briefChanged && name === project.name) return toProject(project);
       const [updated] = await tx
         .update(projects)
         .set({
-          name: input.name,
-          brief: input.brief,
-          updatedAt: new Date(),
-          briefRevision: project.briefRevision + Number(project.brief !== input.brief),
+          name,
+          brief,
+          briefDetails,
+          updatedAt: nextTimestamp(project.updatedAt),
+          briefRevision: project.briefRevision + Number(briefChanged),
         })
         .where(eq(projects.id, project.id))
         .returning();
+      await markDocumentsStale(tx, project.id);
       return toProject(updated ?? workspaceNotFound());
     });
+  }
+
+  async archiveProject(actorId: string, projectId: string) {
+    return this.db.transaction(async (tx) => {
+      const project = await ownedProject(tx, actorId, projectId, 'update');
+      if (project.status === 'archived') return toProject(project);
+      const archivedAt = nextTimestamp(project.updatedAt);
+      const [archived] = await tx
+        .update(projects)
+        .set({ status: 'archived', archivedAt, updatedAt: archivedAt })
+        .where(eq(projects.id, project.id))
+        .returning();
+      return toProject(archived ?? workspaceNotFound());
+    });
+  }
+
+  async getProject(actorId: string, projectId: string) {
+    const [project] = await this.db
+      .select()
+      .from(projects)
+      .where(and(eq(projects.id, projectId), eq(projects.userId, actorId)));
+    return toProject(project ?? workspaceNotFound());
   }
 
   async getWorkspace(actorId: string, projectId: string) {
@@ -292,7 +541,7 @@ export class DrizzleWorkspaceRepository implements WorkspaceRepository {
         id: analysisId,
         projectId,
         briefRevision: revision,
-        brief: project.brief,
+        brief: assembleBrief(project.brief, project.briefDetails),
         requirements: draft.requirements,
         issues: draft.issues,
         tasks: draft.tasks,
@@ -349,6 +598,7 @@ export class DrizzleWorkspaceRepository implements WorkspaceRepository {
           changeReason: 'requirement_analysis_requested',
         });
       }
+      if (draft.questions.length) await markDocumentsStale(tx, project.id);
       return loadWorkspace(tx, project);
     });
   }
@@ -400,13 +650,20 @@ export class DrizzleWorkspaceRepository implements WorkspaceRepository {
             ...input.requirement,
             projectId,
             code: `R${project.briefRevision}-${code}`,
+            status: input.requirement.category === 'assumption' ? 'assumed' : 'pending',
           })
           .onConflictDoNothing({
             target: [projectRequirements.projectId, projectRequirements.code],
           })
-          .returning({ id: projectRequirements.id });
+          .returning();
         if (!saved) workspaceConflict('Mã yêu cầu đã tồn tại trong dự án.');
         requirementId = saved.id;
+        await tx.insert(projectRequirementHistory).values({
+          requirementId,
+          current: requirementSnapshot(saved),
+          changedByUserId: actorId,
+        });
+        await markDocumentsStale(tx, project.id);
       }
       await tx
         .update(projectAnalyses)
@@ -429,28 +686,116 @@ export class DrizzleWorkspaceRepository implements WorkspaceRepository {
   async saveRequirement(
     actorId: string,
     projectId: string,
-    input: RequirementFields,
+    input: RequirementInput,
     requirementId?: string,
   ) {
     return this.db.transaction(async (tx) => {
       const project = await ownedProject(tx, actorId, projectId, 'update');
       requireActive(project);
-      const [saved] = requirementId
+      const previous = requirementId
+        ? await this.requirementRow(tx, project.id, requirementId)
+        : null;
+      if (previous) checkModification(input.expectedUpdatedAt, previous.updatedAt);
+      const decisionId =
+        input.decisionId === undefined ? (previous?.decisionId ?? null) : input.decisionId;
+      if (decisionId) {
+        const [linked] = await tx
+          .select({ id: projectDecisions.id })
+          .from(projectDecisions)
+          .where(
+            and(eq(projectDecisions.projectId, project.id), eq(projectDecisions.id, decisionId)),
+          );
+        if (!linked) workspaceNotFound();
+      }
+      const fields = {
+        title: input.title,
+        description: input.description,
+        category: input.category,
+        priority: input.priority,
+        decisionId,
+      };
+      const changed =
+        previous &&
+        (Object.keys(fields) as (keyof typeof fields)[]).some(
+          (key) => previous[key] !== fields[key],
+        );
+      const priorStatus = previous?.status as Requirement['status'] | undefined;
+      const status =
+        input.status ??
+        (priorStatus === 'confirmed' && changed ? 'pending' : priorStatus) ??
+        'pending';
+      if (previous && !changed && status === priorStatus) return toRequirement(previous);
+      const values = {
+        ...fields,
+        status,
+        updatedAt: previous ? nextTimestamp(previous.updatedAt) : new Date(),
+      };
+      const [saved] = previous
         ? await tx
             .update(projectRequirements)
-            .set({ ...input, updatedAt: new Date() })
+            .set(values)
             .where(
               and(
-                eq(projectRequirements.projectId, projectId),
-                eq(projectRequirements.id, requirementId),
+                eq(projectRequirements.projectId, project.id),
+                eq(projectRequirements.id, previous.id),
               ),
             )
             .returning()
         : await tx
             .insert(projectRequirements)
-            .values({ ...input, projectId, code: `REQ-${randomUUID()}` })
+            .values({ ...values, projectId, code: `REQ-${randomUUID()}` })
             .returning();
-      return toRequirement(saved ?? workspaceNotFound());
+      if (!saved) workspaceNotFound();
+      await tx
+        .insert(projectRequirementHistory)
+        .values({
+          requirementId: saved.id,
+          changedByUserId: actorId,
+          previous: previous ? requirementSnapshot(previous) : null,
+          current: requirementSnapshot(saved),
+          createdAt: saved.updatedAt,
+        });
+      await markDocumentsStale(tx, project.id);
+      return toRequirement(saved);
+    });
+  }
+
+  private async requirementRow(tx: Transaction, projectId: string, requirementId: string) {
+    const [row] = await tx
+      .select()
+      .from(projectRequirements)
+      .where(
+        and(
+          eq(projectRequirements.projectId, projectId),
+          eq(projectRequirements.id, requirementId),
+        ),
+      );
+    return row ?? workspaceNotFound();
+  }
+
+  async getRequirement(
+    actorId: string,
+    projectId: string,
+    requirementId: string,
+  ): Promise<RequirementRecord> {
+    return this.db.transaction(async (tx) => {
+      const project = await ownedProject(tx, actorId, projectId, 'share');
+      const requirement = await this.requirementRow(tx, project.id, requirementId);
+      const history = await tx
+        .select()
+        .from(projectRequirementHistory)
+        .where(eq(projectRequirementHistory.requirementId, requirement.id))
+        .orderBy(desc(projectRequirementHistory.createdAt), desc(projectRequirementHistory.id));
+      return {
+        requirement: toRequirement(requirement),
+        history: history.map(({ id, previous, current, changedByUserId, createdAt }) => ({
+          id,
+          previous,
+          current,
+          changedByUserId,
+          createdAt: createdAt.toISOString(),
+        })),
+      };
     });
   }
 
@@ -489,58 +834,178 @@ export class DrizzleWorkspaceRepository implements WorkspaceRepository {
     });
   }
 
+  async createDecision(actorId: string, projectId: string, input: DecisionCreate) {
+    return this.db.transaction(async (tx) => {
+      const project = await ownedProject(tx, actorId, projectId, 'update');
+      requireActive(project);
+      const { changeReason, ...fields } = input;
+      validateDecision(fields.status, fields.decisionText);
+      const [created] = await tx
+        .insert(projectDecisions)
+        .values({
+          ...fields,
+          code: `DEC-${randomUUID()}`,
+          projectId: project.id,
+        })
+        .returning();
+      if (!created) workspaceNotFound();
+      await appendDecisionHistory(tx, actorId, null, created, changeReason);
+      await markDocumentsStale(tx, project.id);
+      return toDecision(
+        created,
+        (await readDecisionHistory(tx, [created.id])).map(toDecisionHistory),
+      );
+    });
+  }
+
+  async updateDecision(
+    actorId: string,
+    projectId: string,
+    decisionId: string,
+    input: DecisionUpdate,
+  ) {
+    return this.db.transaction(async (tx) => {
+      const project = await ownedProject(tx, actorId, projectId, 'update');
+      requireActive(project);
+      const [previous] = await tx
+        .select()
+        .from(projectDecisions)
+        .where(
+          and(eq(projectDecisions.projectId, project.id), eq(projectDecisions.id, decisionId)),
+        );
+      if (!previous) workspaceNotFound();
+      if (previous.questionId) workspaceConflict('Cập nhật quyết định này qua câu hỏi làm rõ.');
+      checkModification(input.expectedUpdatedAt, previous.updatedAt);
+      const topic = input.topic ?? previous.topic;
+      const decisionText = input.decisionText ?? previous.decisionText;
+      const changedScope = topic !== previous.topic || decisionText !== previous.decisionText;
+      const priorStatus = previous.status as DecisionStatus;
+      const status =
+        input.status ?? (priorStatus === 'Confirmed' && changedScope ? 'Pending' : priorStatus);
+      const fields = {
+        topic,
+        decisionText,
+        status,
+        rationale: input.rationale === undefined ? previous.rationale : input.rationale,
+        impact: input.impact === undefined ? previous.impact : input.impact,
+      };
+      validateDecision(status, decisionText);
+      let current = previous;
+      if (
+        (Object.keys(fields) as (keyof typeof fields)[]).some(
+          (key) => fields[key] !== previous[key],
+        )
+      ) {
+        const [updated] = await tx
+          .update(projectDecisions)
+          .set({ ...fields, updatedAt: nextTimestamp(previous.updatedAt) })
+          .where(
+            and(eq(projectDecisions.projectId, project.id), eq(projectDecisions.id, decisionId)),
+          )
+          .returning();
+        current = updated ?? workspaceNotFound();
+        await appendDecisionHistory(tx, actorId, previous, current, input.changeReason);
+        await markDocumentsStale(tx, project.id);
+      }
+      return toDecision(
+        current,
+        (await readDecisionHistory(tx, [decisionId])).map(toDecisionHistory),
+      );
+    });
+  }
+
   async listDecisions(actorId: string, projectId: string) {
     return this.db.transaction(async (tx) => {
       const project = await ownedProject(tx, actorId, projectId, 'share');
-      const rows = await tx
-        .select({ decision: projectDecisions, analysisId: clarificationQuestions.analysisId })
-        .from(projectDecisions)
-        .leftJoin(
-          clarificationQuestions,
-          eq(projectDecisions.questionId, clarificationQuestions.id),
-        )
-        .where(eq(projectDecisions.projectId, project.id))
-        .orderBy(desc(projectDecisions.updatedAt));
+      const rows = await readDecisions(tx, project.id);
       const currentId = (await currentAnalysis(tx, project))?.id;
       const history = rows.length
-        ? await tx
-            .select()
-            .from(decisionHistory)
-            .where(
-              inArray(
-                decisionHistory.decisionId,
-                rows.map(({ decision }) => decision.id),
-              ),
-            )
-            .orderBy(desc(decisionHistory.createdAt))
+        ? await readDecisionHistory(
+            tx,
+            rows.map(({ decision }) => decision.id),
+          )
         : [];
       const byDecision = new Map<string, Decision['history']>();
       for (const entry of history) {
-        const { id, previousStatus, newStatus, newText, changedByUserId, createdAt } = entry;
         const events = byDecision.get(entry.decisionId) ?? [];
-        events.push({
-          id,
-          previousStatus,
-          newStatus,
-          newText,
-          changedByUserId,
-          createdAt: createdAt.toISOString(),
-        });
+        events.push(toDecisionHistory(entry));
         byDecision.set(entry.decisionId, events);
       }
       return {
         project: toProject(project),
-        decisions: rows.map(({ decision, analysisId }): Decision => ({
-          id: decision.id,
-          topic: decision.topic,
-          text: decision.decisionText,
-          status: decision.status as DecisionStatus,
-          rationale: decision.rationale,
-          impact: decision.impact,
-          history: byDecision.get(decision.id) ?? [],
-          isCurrent: analysisId === null || analysisId === currentId,
-        })),
+        decisions: rows.map(({ decision, analysisId }) =>
+          toDecision(
+            decision,
+            byDecision.get(decision.id) ?? [],
+            analysisId === null || analysisId === currentId,
+          ),
+        ),
       };
+    });
+  }
+
+  async getProjectContext(actorId: string, projectId: string): Promise<ProjectContext> {
+    return this.db.transaction(async (tx) => {
+      const project = await ownedProject(tx, actorId, projectId, 'share');
+      const state = await loadWorkspace(tx, project);
+      const requirements: ProjectContext['requirements'] = {
+        pending: [],
+        assumed: [],
+        confirmed: [],
+        rejected: [],
+      };
+      for (const requirement of state.requirements)
+        requirements[requirement.status].push(requirement);
+      const decisions: ProjectContext['decisions'] = {
+        Pending: [],
+        Assumed: [],
+        Confirmed: [],
+        Rejected: [],
+      };
+      for (const { decision, analysisId } of await readDecisions(tx, project.id)) {
+        if (analysisId !== null && analysisId !== state.analysis?.id) continue;
+        const status = decision.status as DecisionStatus;
+        decisions[status].push({
+          id: decision.id,
+          code: decision.code,
+          ...decisionDetails(decision),
+          text: decision.decisionText,
+          status,
+        });
+      }
+      const notes = await tx
+        .select({
+          id: contextItems.id,
+          itemType: contextItems.itemType,
+          title: contextItems.title,
+          content: contextItems.content,
+        })
+        .from(contextItems)
+        .where(and(eq(contextItems.projectId, project.id), eq(contextItems.isActive, true)))
+        .orderBy(asc(contextItems.createdAt), asc(contextItems.id));
+      return {
+        project: state.project,
+        sourceBrief: assembleBrief(project.brief, project.briefDetails),
+        readiness: state.readiness,
+        requirements,
+        decisions,
+        notes,
+      };
+    });
+  }
+
+  async listDocuments(actorId: string, projectId: string) {
+    return this.db.transaction(async (tx) => {
+      const project = await ownedProject(tx, actorId, projectId, 'share');
+      return { project: toProject(project), documents: await readDocuments(tx, project.id) };
+    });
+  }
+
+  async getDocument(actorId: string, projectId: string, documentId: string) {
+    return this.db.transaction(async (tx) => {
+      const project = await ownedProject(tx, actorId, projectId, 'share');
+      const [document] = await readDocuments(tx, project.id, documentId);
+      return { project: toProject(project), document: document ?? workspaceNotFound() };
     });
   }
 
@@ -583,8 +1048,10 @@ export class DrizzleWorkspaceRepository implements WorkspaceRepository {
         analysisId,
         readiness,
         context: {
-          brief: project.brief,
-          requirements: state.requirements.filter((item) => item.category !== 'assumption'),
+          brief: assembleBrief(project.brief, project.briefDetails),
+          requirements: state.requirements.filter(
+            (item) => item.status === 'confirmed' || item.status === 'pending',
+          ),
           confirmed: analysis.questions.flatMap((question) =>
             question.latestAnswer?.status === 'Confirmed'
               ? [
@@ -598,7 +1065,7 @@ export class DrizzleWorkspaceRepository implements WorkspaceRepository {
               : [],
           ),
           assumedRequirements: state.requirements.flatMap((item) =>
-            item.category === 'assumption'
+            item.status === 'assumed'
               ? [{ code: item.code, text: item.description, status: 'Assumed' as const }]
               : [],
           ),

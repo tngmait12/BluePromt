@@ -306,10 +306,14 @@ paths:
   /projects:
     get:
       summary: List user projects
+      parameters:
+        - name: status
+          in: query
+          schema: { type: string, enum: [active, archived] }
       responses:
         '200': { description: Project list }
     post:
-      summary: Create a project
+      summary: Create a project with structured or pasted brief content
       responses:
         '201': { description: Project created }
   /projects/{projectId}:
@@ -323,7 +327,7 @@ paths:
       responses:
         '200': { description: Project details }
     patch:
-      summary: Update project brief or metadata
+      summary: Update the project or archive it with status archived
       parameters:
         - name: projectId
           in: path
@@ -331,6 +335,7 @@ paths:
           schema: { type: string, format: uuid }
       responses:
         '200': { description: Project updated }
+        '409': { description: Project is archived or the update is stale }
   /projects/{projectId}/requirements:
     get:
       summary: Read saved requirements, candidates, issues, and readiness
@@ -351,19 +356,26 @@ paths:
       responses:
         '201': { description: Requirement saved }
   /projects/{projectId}/requirements/{requirementId}:
+    parameters:
+      - name: projectId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+      - name: requirementId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      summary: Read a saved requirement and its append-only history
+      responses:
+        '200': { description: Requirement and history }
+        '404': { description: Requirement unavailable in this project }
     patch:
       summary: Edit a saved requirement
-      parameters:
-        - name: projectId
-          in: path
-          required: true
-          schema: { type: string, format: uuid }
-        - name: requirementId
-          in: path
-          required: true
-          schema: { type: string, format: uuid }
       responses:
         '200': { description: Requirement updated }
+        '404': { description: Requirement or linked decision unavailable in this project }
+        '409': { description: Project is archived or the requirement is stale }
   /projects/{projectId}/requirements/extract:
     post:
       summary: Extract structured requirements from project brief using AI
@@ -456,19 +468,23 @@ paths:
         '200': { description: Readiness and continuation context }
         '409': { description: Required clarification unresolved or analysis is stale }
   /projects/{projectId}/decisions:
+    parameters:
+      - name: projectId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
     get:
-      summary: List project decisions
-      parameters:
-        - name: projectId
-          in: path
-          required: true
-          schema: { type: string, format: uuid }
+      summary: List project decisions and history
       responses:
         '200': { description: Decision list }
+    post:
+      summary: Create a manual decision and its initial history entry
+      responses:
+        '201': { description: Decision created }
+        '409': { description: Project is archived }
   /projects/{projectId}/decisions/{decisionId}:
     patch:
-      x-planned: true
-      summary: Update decision and append decision history
+      summary: Update a manual decision and append decision history
       parameters:
         - name: projectId
           in: path
@@ -480,6 +496,19 @@ paths:
           schema: { type: string, format: uuid }
       responses:
         '200': { description: Decision updated and history appended }
+        '404': { description: Decision unavailable in this project }
+        '409': { description: Project is archived, decision is stale or linked to clarification }
+  /projects/{projectId}/context:
+    get:
+      summary: Read current project brief, requirement and decision groups, and active notes
+      parameters:
+        - name: projectId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200': { description: Project-scoped context }
+        '404': { description: Project unavailable to the actor }
   /projects/{projectId}/documents:
     get:
       summary: List project documents (PRD, Tech Spec, Roadmap)
@@ -490,6 +519,21 @@ paths:
           schema: { type: string, format: uuid }
       responses:
         '200': { description: Document list }
+  /projects/{projectId}/documents/{documentId}:
+    get:
+      summary: Read a document and its latest version in this project
+      parameters:
+        - name: projectId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: documentId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200': { description: Project document with its latest version }
+        '404': { description: Document unavailable in this project }
   /projects/{projectId}/specs/generate:
     post:
       summary: Generate PRD or Technical Specification

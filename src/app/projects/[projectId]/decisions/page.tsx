@@ -1,4 +1,5 @@
 import Link from 'next/link';
+import { DecisionEditor } from '@/components/projects/decision-editor';
 import { ProjectHeader } from '@/components/projects/project-header';
 import { Badge } from '@/components/ui/badge';
 import { decisionStatuses } from '@/modules/workspace/domain/workspace-model';
@@ -46,6 +47,12 @@ export default async function DecisionsPage({
           </Link>
         ))}
       </nav>
+      {project.status === 'active' && (
+        <details className="space-y-3 rounded-xl border bg-card p-4">
+          <summary className="cursor-pointer font-medium">Thêm quyết định</summary>
+          <DecisionEditor projectId={project.id} />
+        </details>
+      )}
       {!visible.length && (
         <p className="rounded-xl border bg-card p-4 text-sm text-muted-foreground">
           Chưa có quyết định phù hợp.
@@ -62,6 +69,23 @@ export default async function DecisionsPage({
           {item.rationale && (
             <p className="break-words text-sm text-muted-foreground">{item.rationale}</p>
           )}
+          {item.impact && (
+            <p className="break-words text-sm text-muted-foreground">Tác động · {item.impact}</p>
+          )}
+          {project.status === 'active' && !item.questionId && (
+            <details className="space-y-3 text-sm">
+              <summary className="cursor-pointer font-medium">Chỉnh sửa quyết định</summary>
+              <DecisionEditor key={item.updatedAt} projectId={project.id} decision={item} />
+            </details>
+          )}
+          {project.status === 'active' && item.questionId && item.isCurrent && (
+            <Link
+              href={`/projects/${project.id}/requirements?panel=clarifications#question-${item.questionId}`}
+              className="text-sm underline underline-offset-4"
+            >
+              Mở câu hỏi làm rõ
+            </Link>
+          )}
           {item.history.length > 0 && (
             <details className="text-sm">
               <summary className="cursor-pointer font-medium">Lịch sử quyết định</summary>
@@ -73,6 +97,24 @@ export default async function DecisionsPage({
                       {entry.newStatus}
                       {entry.newText ? ` · ${entry.newText}` : ''}
                     </p>
+                    {entry.newDetails && (
+                      <div className="space-y-1 text-xs text-muted-foreground">
+                        {entry.newDetails.topic !== entry.previousDetails?.topic && (
+                          <p>Chủ đề · {entry.newDetails.topic}</p>
+                        )}
+                        {entry.newDetails.rationale !==
+                          (entry.previousDetails?.rationale ?? null) && (
+                          <p>Lý do · {entry.newDetails.rationale ?? 'Đã bỏ'}</p>
+                        )}
+                        {entry.newDetails.impact !== (entry.previousDetails?.impact ?? null) && (
+                          <p>Tác động · {entry.newDetails.impact ?? 'Đã bỏ'}</p>
+                        )}
+                      </div>
+                    )}
+                    {entry.changeReason &&
+                      entry.changeReason !== 'requirement_analysis_requested' && (
+                        <p className="text-xs text-muted-foreground">{entry.changeReason}</p>
+                      )}
                     <p className="text-xs text-muted-foreground">
                       <time dateTime={entry.createdAt}>
                         {timestamp.format(new Date(entry.createdAt))} GMT+7

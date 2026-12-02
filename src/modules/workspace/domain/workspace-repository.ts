@@ -1,23 +1,31 @@
-import type { AnswerRequest, ReviewRequirement } from './workspace-contract';
+import type {
+  AnswerRequest,
+  DecisionCreate,
+  DecisionUpdate,
+  ReviewRequirement,
+} from './workspace-contract';
+import type { ProjectCreate, ProjectUpdate, RequirementInput } from './project-planner';
 import type { AnalysisIssue } from './analysis-schemas';
 import type {
   AnalysisDraft,
   ClarificationAnswer,
   Decision,
   Project,
+  ProjectDocument,
   Requirement,
-  RequirementFields,
+  RequirementSnapshot,
   WorkspaceState,
 } from './workspace-model';
 
 export interface WorkspaceRepository {
-  listProjects(actorId: string): Promise<Pick<Project, 'id' | 'name' | 'status' | 'updatedAt'>[]>;
-  createProject(actorId: string, input: { name: string; brief: string }): Promise<Project>;
-  updateProject(
+  listProjects(
     actorId: string,
-    projectId: string,
-    input: { name: string; brief: string; expectedRevision: number },
-  ): Promise<Project>;
+    status?: Project['status'],
+  ): Promise<Pick<Project, 'id' | 'name' | 'status' | 'updatedAt' | 'archivedAt'>[]>;
+  createProject(actorId: string, input: ProjectCreate): Promise<Project>;
+  updateProject(actorId: string, projectId: string, input: ProjectUpdate): Promise<Project>;
+  archiveProject(actorId: string, projectId: string): Promise<Project>;
+  getProject(actorId: string, projectId: string): Promise<Project>;
   getWorkspace(actorId: string, projectId: string): Promise<WorkspaceState>;
   saveAnalysis(
     actorId: string,
@@ -35,9 +43,21 @@ export interface WorkspaceRepository {
   saveRequirement(
     actorId: string,
     projectId: string,
-    input: RequirementFields,
+    input: RequirementInput,
     requirementId?: string,
   ): Promise<Requirement>;
+  getRequirement(
+    actorId: string,
+    projectId: string,
+    requirementId: string,
+  ): Promise<RequirementRecord>;
+  createDecision(actorId: string, projectId: string, input: DecisionCreate): Promise<Decision>;
+  updateDecision(
+    actorId: string,
+    projectId: string,
+    decisionId: string,
+    input: DecisionUpdate,
+  ): Promise<Decision>;
   answer(
     actorId: string,
     projectId: string,
@@ -48,12 +68,46 @@ export interface WorkspaceRepository {
     actorId: string,
     projectId: string,
   ): Promise<{ project: Project; decisions: Decision[] }>;
+  getProjectContext(actorId: string, projectId: string): Promise<ProjectContext>;
+  listDocuments(
+    actorId: string,
+    projectId: string,
+  ): Promise<{ project: Project; documents: ProjectDocument[] }>;
+  getDocument(
+    actorId: string,
+    projectId: string,
+    documentId: string,
+  ): Promise<{ project: Project; document: ProjectDocument }>;
   continueAnalysis(
     actorId: string,
     projectId: string,
     analysisId: string,
     useDefaults: boolean,
   ): Promise<Continuation>;
+}
+
+export interface RequirementRecord {
+  requirement: Requirement;
+  history: {
+    id: string;
+    previous: RequirementSnapshot | null;
+    current: RequirementSnapshot;
+    changedByUserId: string;
+    createdAt: string;
+  }[];
+}
+
+type ContextDecision = Pick<
+  Decision,
+  'id' | 'code' | 'topic' | 'text' | 'status' | 'rationale' | 'impact'
+>;
+export interface ProjectContext {
+  project: Project;
+  sourceBrief: string;
+  readiness: WorkspaceState['readiness'];
+  requirements: Record<Requirement['status'], Requirement[]>;
+  decisions: Record<Decision['status'], ContextDecision[]>;
+  notes: { id: string; itemType: string; title: string; content: string }[];
 }
 
 export interface Continuation {
