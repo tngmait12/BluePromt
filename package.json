@@ -1,5 +1,6 @@
 {
   "name": "promptforge",
+  "packageManager": "pnpm@12.25.1",
   "version": "0.1.0",
   "private": true,
   "scripts": {
