@@ -55,6 +55,7 @@ export const prompts = pgTable(
     taskType: text('task_type').notNull().default('general'),
     // Avoid circular FK with prompt_versions; query latest by (prompt_id, version_number DESC)
     latestVersionNumber: integer('latest_version_number').notNull().default(0),
+    isFavorite: boolean('is_favorite').notNull().default(false),
     archivedAt: timestamp('archived_at', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),

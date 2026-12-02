@@ -44,8 +44,8 @@ describe('AppShell', () => {
       </AppShell>,
     );
 
-    const libraryItem = screen.getByText('Prompt Library').closest('span[aria-disabled="true"]');
-    expect(libraryItem).toBeInTheDocument();
-    expect(screen.getAllByText('Sprint 2').length).toBeGreaterThan(0);
+    const execItem = screen.getByText('Executions').closest('span[aria-disabled="true"]');
+    expect(execItem).toBeInTheDocument();
+    expect(screen.getByText('Sprint 3')).toBeInTheDocument();
   });
 });

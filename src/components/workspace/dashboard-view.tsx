@@ -120,14 +120,14 @@ export function DashboardView({
                   <Library className="h-4 w-4" aria-hidden="true" />
                   Open Library
                 </span>
-                <Badge variant="pending">Sprint 2</Badge>
+                <Badge variant="confirmed">Sẵn sàng</Badge>
               </div>
               <p className="mt-2 text-xs text-muted-foreground">
                 Tìm kiếm, gắn tag, xem lịch sử phiên bản và export prompt đã lưu.
               </p>
             </div>
-            <Button type="button" variant="outline" size="sm" disabled className="mt-4 w-full">
-              Mở Prompt Library (Sprint 2)
+            <Button type="button" variant="outline" size="sm" asChild className="mt-4 w-full">
+              <Link href="/library">Mở Prompt Library</Link>
             </Button>
           </div>
         </div>

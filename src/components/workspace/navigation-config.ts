@@ -23,8 +23,7 @@ export const PRIMARY_NAV_ITEMS: NavItem[] = [
     id: 'library',
     label: 'Prompt Library',
     href: '/library',
-    enabled: false,
-    statusLabel: 'Sprint 2',
+    enabled: true,
   },
   {
     id: 'executions',
