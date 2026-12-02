@@ -71,7 +71,7 @@ export function DashboardView({
         </section>
       )}
 
-      {/* Quick Actions (Unimplemented routes explicitly disabled with status) */}
+      {/* Quick Actions */}
       <section aria-labelledby="quick-actions-heading" className="space-y-3">
         <h2 id="quick-actions-heading" className="text-sm font-semibold text-muted-foreground">
           Thao tác nhanh
@@ -102,14 +102,13 @@ export function DashboardView({
                   <FolderKanban className="h-4 w-4" aria-hidden="true" />
                   New Project
                 </span>
-                <Badge variant="pending">Sprint 4</Badge>
               </div>
               <p className="mt-2 text-xs text-muted-foreground">
-                Chuyển hóa Project Brief thành Requirements, Decision Log và đặc tả PRD.
+                Phân tích brief, duyệt yêu cầu và làm rõ các quyết định của dự án.
               </p>
             </div>
-            <Button type="button" variant="outline" size="sm" disabled className="mt-4 w-full">
-              Tạo Project mới (Sprint 4)
+            <Button type="button" variant="outline" size="sm" asChild className="mt-4 w-full">
+              <Link href="/projects#new-project">Tạo dự án</Link>
             </Button>
           </div>
 
@@ -173,7 +172,9 @@ export function DashboardView({
             <ul className="mt-3 divide-y">
               {recentProjects.map((item) => (
                 <li key={item.id} className="flex items-center justify-between py-2.5 text-sm">
-                  <span className="truncate font-medium">{item.title}</span>
+                  <Link href={`/projects/${item.id}`} className="truncate font-medium underline-offset-4 hover:underline">
+                    {item.title}
+                  </Link>
                   <span className="ml-2 shrink-0 text-xs text-muted-foreground">{item.meta}</span>
                 </li>
               ))}

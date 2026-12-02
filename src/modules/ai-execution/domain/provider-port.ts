@@ -17,9 +17,15 @@ export interface ModelCapabilities {
 }
 
 export interface NormalizedAIUsage {
-  inputTokens: number;
-  outputTokens: number;
-  totalTokens: number;
+  inputTokens: number | null;
+  outputTokens: number | null;
+  totalTokens: number | null;
+  totalSource?: 'provider' | 'derived';
+  cacheReadTokens?: number;
+  cacheWriteTokens?: number;
+  reasoningTokens?: number;
+  textTokens?: number;
+  providerCounters?: Record<string, number>;
 }
 
 export type NormalizedAIErrorCategory =
@@ -41,6 +47,7 @@ export type NormalizedAIErrorCode =
   | 'MODEL_CAPABILITY_MISMATCH'
   | 'PROVIDER_RATE_LIMIT'
   | 'QUOTA_EXCEEDED'
+  | 'PROVIDER_QUOTA_EXCEEDED'
   | 'PROVIDER_UNAVAILABLE'
   | 'PROVIDER_TIMEOUT'
   | 'INVALID_AI_STRUCTURED_OUTPUT'
@@ -65,11 +72,13 @@ export interface AIGenerateTextRequest {
   maxOutputTokens?: number;
   timeoutMs?: number;
   abortSignal?: AbortSignal;
+  maxRetries?: number;
 }
 
 export interface AIGenerateTextResult {
   text: string;
-  finishReason: 'stop' | 'length' | 'content-filter' | 'cancelled' | 'other';
+  finishReason: 'stop' | 'length' | 'content-filter' | 'cancelled' | 'error' | 'other';
+  responseModelId?: string;
   usage: NormalizedAIUsage;
   latencyMs: number;
 }
@@ -89,6 +98,8 @@ export interface AIStreamChunk {
   textDelta?: string;
   result?: AIGenerateTextResult;
   error?: NormalizedAIError;
+  usage?: NormalizedAIUsage;
+  responseModelId?: string;
 }
 
 export interface AIProviderPort {

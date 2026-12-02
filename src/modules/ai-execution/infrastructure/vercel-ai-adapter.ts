@@ -14,8 +14,10 @@ import type {
   AIStructuredResult,
   ModelCapabilities,
   NormalizedAIError,
+  NormalizedAIUsage,
 } from '../domain/provider-port';
 import { classifyProviderError } from './error-classifier';
+import { normalizeUsage } from './normalize-usage';
 import { createProviderLanguageModel } from './provider-factory';
 
 const DEFAULT_TIMEOUT_MS = 45_000;
@@ -27,7 +29,8 @@ function composeAbortSignal(callerSignal?: AbortSignal, timeoutMs = DEFAULT_TIME
 }
 
 function mapFinishReason(reason: string | undefined): AIGenerateTextResult['finishReason'] {
-  if (reason === 'stop' || reason === 'length' || reason === 'content-filter') {
+  if (reason === 'interrupted') return 'error';
+  if (reason === 'stop' || reason === 'length' || reason === 'content-filter' || reason === 'error') {
     return reason;
   }
   return 'other';
@@ -41,21 +44,8 @@ export function normalizeProviderError(
 }
 
 function toAppError(normalized: NormalizedAIError): AppError {
-  const mappedCode =
-    normalized.code === 'PROVIDER_RATE_LIMIT'
-      ? 'PROVIDER_RATE_LIMIT'
-      : normalized.code === 'PROVIDER_TIMEOUT'
-        ? 'PROVIDER_TIMEOUT'
-        : normalized.code === 'INVALID_AI_STRUCTURED_OUTPUT'
-          ? 'INVALID_AI_STRUCTURED_OUTPUT'
-          : normalized.code === 'MODEL_CAPABILITY_MISMATCH'
-            ? 'MODEL_CAPABILITY_MISMATCH'
-            : normalized.code === 'QUOTA_EXCEEDED'
-              ? 'QUOTA_EXCEEDED'
-              : 'PROVIDER_UNAVAILABLE';
-
   return new AppError({
-    code: mappedCode,
+    code: normalized.code === 'UNKNOWN_PROVIDER_ERROR' ? 'PROVIDER_UNAVAILABLE' : normalized.code,
     message: normalized.userMessage,
     statusCode: normalized.httpStatus,
     retryable: normalized.retryable,
@@ -83,23 +73,18 @@ export class VercelAISDKAdapter implements AIProviderPort {
         temperature: request.temperature,
         maxOutputTokens: request.maxOutputTokens,
         abortSignal: signal,
+        maxRetries: request.maxRetries,
       });
-
-      const inputTokens = result.usage?.inputTokens ?? 0;
-      const outputTokens = result.usage?.outputTokens ?? 0;
 
       return {
         text: result.text,
         finishReason: mapFinishReason(result.finishReason),
-        usage: {
-          inputTokens,
-          outputTokens,
-          totalTokens: inputTokens + outputTokens,
-        },
+        responseModelId: result.response.modelId,
+        usage: normalizeUsage(request.provider, result.usage),
         latencyMs: Date.now() - startedAt,
       };
     } catch (error) {
-      const normalized = classifyProviderError(error, request.provider);
+      const normalized = classifyProviderError(signal.aborted ? signal.reason : error, request.provider);
       serverLogger.error('AI text generation failed', {
         requestId: request.requestId,
         module: 'ai-execution',
@@ -123,6 +108,8 @@ export class VercelAISDKAdapter implements AIProviderPort {
 
     const signal = composeAbortSignal(request.abortSignal, request.timeoutMs);
     let accumulatedText = '';
+    let responseModelId: string | undefined;
+    let observedUsage: NormalizedAIUsage | undefined;
 
     try {
       const model = createProviderLanguageModel(request.provider, request.modelId);
@@ -133,46 +120,52 @@ export class VercelAISDKAdapter implements AIProviderPort {
         temperature: request.temperature,
         maxOutputTokens: request.maxOutputTokens,
         abortSignal: signal,
+        maxRetries: request.maxRetries,
+        streamRetries: 0,
       });
 
       for await (const part of streamResult.fullStream) {
         if (part.type === 'text-delta') {
           accumulatedText += part.text;
           yield { type: 'text-delta', textDelta: part.text };
-        } else if (part.type === 'error') {
-          const normalized = classifyProviderError(part.error, request.provider);
-          yield { type: 'error', error: normalized };
+        } else if (part.type === 'finish-step') {
+          responseModelId = part.response.modelId;
+          observedUsage = normalizeUsage(request.provider, part.usage);
+        } else if (part.type === 'finish' && !signal.aborted) {
+          yield {
+            type: 'finish',
+            result: {
+              text: accumulatedText,
+              finishReason: mapFinishReason(part.finishReason),
+              responseModelId,
+              usage: normalizeUsage(request.provider, part.totalUsage),
+              latencyMs: Date.now() - startedAt,
+            },
+          };
+          return;
+        } else if (part.type === 'error' || part.type === 'abort') {
+          const cause = signal.aborted ? signal.reason : part.type === 'error' ? part.error : undefined;
+          const normalized = classifyProviderError(cause, request.provider);
+          yield { type: 'error', error: normalized, usage: observedUsage, responseModelId };
           return;
         }
       }
 
-      const finalUsage = await streamResult.usage;
-      const finishReason = await streamResult.finishReason;
-      const inputTokens = finalUsage?.inputTokens ?? 0;
-      const outputTokens = finalUsage?.outputTokens ?? 0;
-
       yield {
-        type: 'finish',
-        result: {
-          text: accumulatedText,
-          finishReason: signal.aborted ? 'cancelled' : mapFinishReason(finishReason),
-          usage: {
-            inputTokens,
-            outputTokens,
-            totalTokens: inputTokens + outputTokens,
-          },
-          latencyMs: Date.now() - startedAt,
-        },
+        type: 'error',
+        error: classifyProviderError(signal.reason, request.provider),
+        usage: observedUsage,
+        responseModelId,
       };
     } catch (error) {
-      const normalized = classifyProviderError(error, request.provider);
+      const normalized = classifyProviderError(signal.aborted ? signal.reason : error, request.provider);
       serverLogger.error('AI streaming failed', {
         requestId: request.requestId,
         module: 'ai-execution',
         errorCode: normalized.code,
         latencyMs: Date.now() - startedAt,
       });
-      yield { type: 'error', error: normalized };
+      yield { type: 'error', error: normalized, usage: observedUsage, responseModelId };
     }
   }
 
@@ -219,16 +212,9 @@ export class VercelAISDKAdapter implements AIProviderPort {
         });
       }
 
-      const inputTokens = result.usage?.inputTokens ?? 0;
-      const outputTokens = result.usage?.outputTokens ?? 0;
-
       return {
         data: parsed.data,
-        usage: {
-          inputTokens,
-          outputTokens,
-          totalTokens: inputTokens + outputTokens,
-        },
+        usage: normalizeUsage(request.provider, result.usage),
         latencyMs: Date.now() - startedAt,
       };
     } catch (error) {

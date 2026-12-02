@@ -25,7 +25,7 @@ Mỗi sự kiện tuân theo chuẩn SSE: `event: <type>\ndata: <json>\n\n`.
 | `started` | Ngay sau khi tạo `prompt_executions` (`status='pending'`) | `{ "executionId": "uuid", "promptVersionId": "uuid", "provider": "openai", "model": "gpt-4o", "contextSnapshotId": null }` |
 | `delta` | Mỗi token/chunk văn bản nhận từ `AIProviderPort.streamText` | `{ "text": "chunk..." }` |
 | `metadata` | Thông tin bổ sung trước hoặc cuối stream (quota warning, finishReason) | `{ "quotaWarning": false, "finishReason": "stop" }` |
-| `completed` | Kết thúc thành công, DB đã cập nhật `status='succeeded'` | `{ "executionId": "uuid", "usage": { "inputTokens": 120, "outputTokens": 340, "totalTokens": 460 }, "latencyMs": 1420 }` |
+| `completed` | Kết thúc thành công, DB đã cập nhật `status='succeeded'` | `{ "executionId": "uuid", "usage": { "inputTokens": 120, "outputTokens": 340, "totalTokens": 460, "totalSource": "provider" }, "latencyMs": 1420 }`. Counter có thể là `null`. |
 | `failed` | Lỗi provider hoặc timeout, DB đã cập nhật `status='failed'` | `{ "executionId": "uuid", "error": { "code": "PROVIDER_TIMEOUT", "message": "...", "retryable": true } }` |
 | `cancelled` | User hủy stream, DB đã cập nhật `status='cancelled'` | `{ "executionId": "uuid", "partialSaved": true }` |
 
@@ -33,9 +33,7 @@ Mỗi sự kiện tuân theo chuẩn SSE: `event: <type>\ndata: <json>\n\n`.
 
 ## 3. Reconnect, Cancel Semantics & Lưu Partial Output
 
-1. **Cancel Semantics**:
-   - Client nhấn **Cancel** → kích hoạt `AbortController.abort()` trên kết nối `fetch` **và** tùy chọn gọi `POST /api/executions/{executionId}/cancel` (đảm bảo idempotent).
-   - Server bắt `abortSignal` → dừng đọc stream từ provider adapter ngay lập tức, cập nhật `prompt_executions`: `status = 'cancelled'`, `output_text = accumulatedBuffer` (lưu lại phần partial output đã nhận), `completed_at = now()`, và ghi `execution_events` (`event_type = 'execution_cancelled'`).
-2. **Reconnect / Mất mạng giữa chừng**:
-   - Vì `POST` stream không tự động replay để tránh nhân đôi chi phí AI (`BR` chống double-billing), nếu kết nối đứt giữa chừng, client kiểm tra trạng thái qua `GET /api/executions/{executionId}` để lấy `status` và `output_text` đã lưu trên server (nếu đã hoàn tất hoặc cancelled), hoặc cho phép user nhấn **Retry** tạo `executionId` mới.
-3. **Không tự retry ngầm khi đã phát `delta`**: Một khi đã có `delta` đầu tiên, server không tự động retry provider để tránh nối hai câu trả lời hỏng với nhau.
+1. **Cancel**. Client gửi `POST /api/executions/{executionId}/cancel` khi đã biết ID. Pending hủy ngay, running ghi intent để request đang xử lý dừng đọc và chuyển abort xuống provider. DB lưu partial output rồi phát `cancelled` nếu transport còn mở. Provider có thể tiếp tục xử lý hoặc tính phí nếu upstream không đáp ứng abort.
+2. **Reconnect**. SSE mới trả header `X-Execution-Id`. Khi mất kết nối với ID đã biết, client lấy kết quả/checkpoint qua `GET /api/executions/{executionId}`. Khi chưa biết ID, client gửi lại cùng payload và `Idempotency-Key`. Duplicate trả JSON mô tả lượt đã có. Stream không replay delta. Retry tường minh tạo key và execution mới.
+3. **Partial và terminal events**. Text được checkpoint tối đa mỗi giây khi có thay đổi và chốt khi kết thúc. Sau hard crash, lượt hết lease được xử lý trên lần đọc/claim tiếp theo. Nếu DB chưa chốt do lỗi persistence, stream đóng để client reconnect. SSE phát terminal event sau khi DB chốt.
+4. **Retry**. Execution tắt retry tự động của SDK. Client dùng lịch sử để xác nhận kết quả trước khi tạo lượt chạy mới.

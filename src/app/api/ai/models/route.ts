@@ -1,5 +1,6 @@
 import { NextRequest } from 'next/server';
 import { MODEL_CATALOG, resolveEffectiveCapabilities } from '@/modules/ai-execution/domain/model-catalog';
+import { DrizzleExecutionRepository } from '@/modules/ai-execution/infrastructure/drizzle-execution-repository';
 import { requireAuthenticatedUser } from '@/modules/identity/application/auth-guards';
 import { jsonError, jsonSuccess } from '@/shared/http/api-response';
 
@@ -8,6 +9,10 @@ export const dynamic = 'force-dynamic';
 export async function GET(request: NextRequest) {
   try {
     await requireAuthenticatedUser();
+    if (request.nextUrl.searchParams.get('purpose') === 'execution') {
+      const models = await new DrizzleExecutionRepository().listModels();
+      return jsonSuccess({ models });
+    }
     const providerFilter = request.nextUrl.searchParams.get('provider');
     const requireStructured = request.nextUrl.searchParams.get('supportsStructuredOutput') === 'true';
 

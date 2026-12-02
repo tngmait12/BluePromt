@@ -242,15 +242,39 @@ paths:
           in: path
           required: true
           schema: { type: string, format: uuid }
-        - $ref: '#/components/parameters/IdempotencyKey'
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema: { type: string, minLength: 8, maxLength: 128, pattern: '^[a-zA-Z0-9._-]+$' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [versionNumber, provider, modelId]
+              properties:
+                versionNumber: { type: integer, minimum: 1 }
+                provider: { type: string, enum: [openai, anthropic, google] }
+                modelId: { type: string, maxLength: 120 }
+                variables:
+                  type: object
+                  maxProperties: 20
+                  additionalProperties: { type: string, maxLength: 4000 }
+                stream: { type: boolean, default: true }
       responses:
         '200':
-          description: SSE stream or JSON execution result
+          description: SSE for a new streaming run or JSON for a non-streaming run or a replay
           content:
             text/event-stream:
               schema: { type: string }
             application/json:
               schema: { $ref: '#/components/schemas/SuccessEnvelope' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/ForbiddenOrNotFound' }
+        '409': { description: Idempotency key already used with a different input }
         '422': { description: Model capability mismatch }
         '429': { $ref: '#/components/responses/QuotaOrRateLimit' }
   /executions:
@@ -277,7 +301,7 @@ paths:
           required: true
           schema: { type: string, format: uuid }
       responses:
-        '200': { description: Execution cancelled or already finalized }
+        '200': { description: Cancellation recorded or execution already finalized }
 
   /projects:
     get:
@@ -309,7 +333,7 @@ paths:
         '200': { description: Project updated }
   /projects/{projectId}/requirements:
     get:
-      summary: List project requirements
+      summary: Read saved requirements, candidates, issues, and readiness
       parameters:
         - name: projectId
           in: path
@@ -318,7 +342,7 @@ paths:
       responses:
         '200': { description: Requirement list }
     post:
-      summary: Add or update project requirement
+      summary: Add a project requirement
       parameters:
         - name: projectId
           in: path
@@ -326,6 +350,20 @@ paths:
           schema: { type: string, format: uuid }
       responses:
         '201': { description: Requirement saved }
+  /projects/{projectId}/requirements/{requirementId}:
+    patch:
+      summary: Edit a saved requirement
+      parameters:
+        - name: projectId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: requirementId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200': { description: Requirement updated }
   /projects/{projectId}/requirements/extract:
     post:
       summary: Extract structured requirements from project brief using AI
@@ -335,7 +373,28 @@ paths:
           required: true
           schema: { type: string, format: uuid }
       responses:
-        '200': { description: Extracted requirement candidates }
+        '200': { description: Workspace with the analysis for the current brief revision }
+        '409': { description: Brief revision changed or project is archived }
+        '502': { description: AI failed or returned malformed structured output }
+  /projects/{projectId}/requirements/extract/{analysisId}/{code}:
+    post:
+      summary: Accept an edited requirement candidate or discard it
+      parameters:
+        - name: projectId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: analysisId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: code
+          in: path
+          required: true
+          schema: { type: string, pattern: '^[A-Z][A-Z0-9-]{0,23}$' }
+      responses:
+        '200': { description: Workspace with the updated review state }
+        '409': { description: Stale analysis or conflicting review }
   /projects/{projectId}/clarifications:
     get:
       summary: List clarification questions
@@ -358,8 +417,44 @@ paths:
           in: path
           required: true
           schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [resolutionStatus, expectedAnswerId]
+              properties:
+                resolutionStatus: { type: string, enum: [Confirmed, Assumed, Rejected] }
+                expectedAnswerId: { type: [string, 'null'], format: uuid }
+                answerText: { type: string, maxLength: 1200 }
+                suggestionId: { type: string, format: uuid }
       responses:
-        '200': { description: Answer and decision recorded }
+        '200': { description: Workspace with updated clarification and readiness }
+        '409': { description: Stale answer or required confirmation }
+  /projects/{projectId}/clarifications/continue:
+    post:
+      summary: Prepare continuation and optionally record pending defaults as Assumed
+      parameters:
+        - name: projectId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [analysisId, useDefaults]
+              properties:
+                analysisId: { type: string, format: uuid }
+                useDefaults: { type: boolean }
+      responses:
+        '200': { description: Readiness and continuation context }
+        '409': { description: Required clarification unresolved or analysis is stale }
   /projects/{projectId}/decisions:
     get:
       summary: List project decisions
@@ -372,6 +467,7 @@ paths:
         '200': { description: Decision list }
   /projects/{projectId}/decisions/{decisionId}:
     patch:
+      x-planned: true
       summary: Update decision and append decision history
       parameters:
         - name: projectId

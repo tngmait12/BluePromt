@@ -29,13 +29,14 @@
 | `prompt_executions` | `user_id = auth.uid()` | Owner only | Owner (`user_id = auth.uid()`) | Server-controlled / hạn chế | **Denied (Immutable)** |
 | `execution_events` | `prompt_executions.user_id = auth.uid()` | Owner via execution | Server / Owner via execution | **Denied** | **Denied** |
 | `usage_records` | `user_id = auth.uid()` | Owner only | Server (`service_role`) | **Denied** | **Denied** |
-| `projects` | `user_id = auth.uid()` | Owner only | Owner (`user_id = auth.uid()`) | Owner only | Denied (dùng `status='archived'`) |
-| `project_requirements` | `projects.user_id = auth.uid()` | Owner via `projects` | Owner via `projects` | Owner via `projects` | Owner via `projects` |
-| `clarification_questions` | `projects.user_id = auth.uid()` | Owner via `projects` | Owner via `projects` | Owner via `projects` | Denied |
-| `clarification_answers` | `questions -> projects.user_id = auth.uid()` | Owner via chain | Owner via chain | **Denied (Append-only)** | **Denied** |
-| `project_suggestions` | `projects.user_id = auth.uid()` | Owner via `projects` | Owner via `projects` | Owner via `projects` | Denied |
-| `project_decisions` | `projects.user_id = auth.uid()` | Owner via `projects` | Owner via `projects` | Owner via `projects` | Denied |
-| `decision_history` | `decisions -> projects.user_id = auth.uid()` | Owner via chain | Owner / Server via chain | **Denied (Append-only)** | **Denied** |
+| `projects` | `user_id = auth.uid()` | Owner only | Server | Server | Denied |
+| `project_analyses` | `projects.user_id = auth.uid()` | Owner via `projects` | Server | Server, trạng thái duyệt | Denied |
+| `project_requirements` | `projects.user_id = auth.uid()` | Owner via `projects` | Server | Server | Denied |
+| `clarification_questions` | `projects.user_id = auth.uid()` | Owner via `projects` | Server | Server | Denied |
+| `clarification_answers` | `questions -> projects.user_id = auth.uid()` | Owner via chain | Server | **Denied (Append-only)** | **Denied** |
+| `project_suggestions` | `projects.user_id = auth.uid()` | Owner via `projects` | Server | Denied | Denied |
+| `project_decisions` | `projects.user_id = auth.uid()` | Owner via `projects` | Server | Server | Denied |
+| `decision_history` | `decisions -> projects.user_id = auth.uid()` | Owner via chain | Server | **Denied (Append-only)** | **Denied** |
 | `project_documents` | `projects.user_id = auth.uid()` | Owner via `projects` | Owner via `projects` | Owner via `projects` | Denied |
 | `document_versions` | `documents -> projects.user_id = auth.uid()` | Owner via chain | Owner via chain | **Denied (Immutable)** | **Denied** |
 | `project_phases` | `projects.user_id = auth.uid()` | Owner via `projects` | Owner via `projects` | Owner via `projects` | Owner via `projects` |

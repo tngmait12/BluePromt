@@ -10,8 +10,10 @@ export const dynamic = 'force-dynamic';
 
 export default async function PromptVersionsPage({
   params,
+  searchParams,
 }: {
   params: Promise<{ promptId: string }>;
+  searchParams: Promise<{ version?: string | string[] }>;
 }) {
   let actor;
   try {
@@ -24,6 +26,10 @@ export default async function PromptVersionsPage({
   }
 
   const { promptId } = await params;
+  const version = (await searchParams).version;
+  const initialExecutionVersion = typeof version === 'string' && /^[1-9]\d*$/.test(version)
+    ? Number(version)
+    : undefined;
   const repo = new DrizzleLibraryRepository();
 
   let detail;
@@ -53,7 +59,7 @@ export default async function PromptVersionsPage({
       experienceMode={experienceMode}
       workspaceContext={`Prompt / ${detail.prompt.title}`}
     >
-      <VersionManagerView initialData={detail} />
+      <VersionManagerView initialData={detail} initialExecutionVersion={initialExecutionVersion} />
     </AppShell>
   );
 }

@@ -16,7 +16,7 @@ vi.mock('next/navigation', () => ({
 import { DashboardView } from './dashboard-view';
 
 describe('DashboardView', () => {
-  it('renders quick actions disabled with Sprint status and empty states without fake numbers', () => {
+  it('links to workspace quick actions and shows empty states without fake numbers', () => {
     render(
       <DashboardView
         displayName="Thảo"
@@ -31,7 +31,7 @@ describe('DashboardView', () => {
     expect(screen.getByRole('heading', { name: 'Dashboard' })).toBeInTheDocument();
     expect(screen.getByText('Advanced Mode')).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Mở Prompt Studio' })).toHaveAttribute('href', '/studio');
-    expect(screen.getByRole('button', { name: 'Tạo Project mới (Sprint 4)' })).toBeDisabled();
+    expect(screen.getByRole('link', { name: 'Tạo dự án' })).toHaveAttribute('href', '/projects#new-project');
     expect(screen.getByRole('link', { name: 'Mở Prompt Library' })).toHaveAttribute('href', '/library');
     expect(
       screen.getByText('Chưa có prompt nào được lưu trong tài khoản của bạn.'),

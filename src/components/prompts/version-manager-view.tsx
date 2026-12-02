@@ -6,13 +6,17 @@ import { Download, RotateCcw, Save, Sparkles } from 'lucide-react';
 import { toast } from 'sonner';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { PromptExecutionPanel } from '@/components/executions/prompt-execution-panel';
 import {
   computeVersionDiff,
   type PromptEvaluationOutput,
 } from '@/modules/prompt-studio/domain/lifecycle-schemas';
 import type { PromptDetailWithVersions } from '@/modules/prompt-studio/infrastructure/drizzle-library-repository';
 
-export function VersionManagerView({ initialData }: { initialData: PromptDetailWithVersions }) {
+export function VersionManagerView({ initialData, initialExecutionVersion }: {
+  initialData: PromptDetailWithVersions;
+  initialExecutionVersion?: number;
+}) {
   const router = useRouter();
   const [data, setData] = useState<PromptDetailWithVersions>(initialData);
   const latest = data.versions[0];
@@ -134,6 +138,13 @@ export function VersionManagerView({ initialData }: { initialData: PromptDetailW
           </Button>
         </div>
       </div>
+
+      <PromptExecutionPanel
+        key={initialExecutionVersion ?? 'latest'}
+        promptId={data.prompt.id}
+        versions={data.versions}
+        initialVersionNumber={initialExecutionVersion}
+      />
 
       <div className="grid gap-6 lg:grid-cols-12">
         {/* Left: Immutable Version History */}

@@ -29,14 +29,12 @@ export const PRIMARY_NAV_ITEMS: NavItem[] = [
     id: 'executions',
     label: 'Executions',
     href: '/executions',
-    enabled: false,
-    statusLabel: 'Sprint 3',
+    enabled: true,
   },
   {
     id: 'projects',
     label: 'Projects',
     href: '/projects',
-    enabled: false,
-    statusLabel: 'Sprint 4',
+    enabled: true,
   },
 ];

@@ -37,15 +37,14 @@ describe('AppShell', () => {
     expect(screen.getByText('Workspace Content')).toBeInTheDocument();
   });
 
-  it('marks unimplemented navigation items as disabled with status labels', () => {
+  it('links to executions and projects from the workspace', () => {
     render(
       <AppShell userEmail="user@example.com" userDisplayName={null} experienceMode="technical">
         <div>Content</div>
       </AppShell>,
     );
 
-    const execItem = screen.getByText('Executions').closest('span[aria-disabled="true"]');
-    expect(execItem).toBeInTheDocument();
-    expect(screen.getByText('Sprint 3')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Executions' })).toHaveAttribute('href', '/executions');
+    expect(screen.getByRole('link', { name: 'Projects' })).toHaveAttribute('href', '/projects');
   });
 });

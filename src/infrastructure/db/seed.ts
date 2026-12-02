@@ -2,6 +2,7 @@ import { config } from 'dotenv';
 config({ path: ['.env.local', '.env'] });
 
 import { eq } from 'drizzle-orm';
+import { MODEL_CATALOG } from '@/modules/ai-execution/domain/model-catalog';
 import { getDb } from './client';
 import {
   aiModelCapabilities,
@@ -34,91 +35,40 @@ async function seedCatalog() {
       .values(p)
       .onConflictDoUpdate({
         target: aiProviders.slug,
-        set: { displayName: p.displayName, secretEnvVarName: p.secretEnvVarName, isEnabled: true },
+        set: { displayName: p.displayName, secretEnvVarName: p.secretEnvVarName },
       });
   }
 
   const providerRows = await db.select().from(aiProviders);
   const providerIdBySlug = new Map(providerRows.map((row) => [row.slug, row.id]));
 
-  const models = [
-    {
-      providerSlug: 'openai',
-      modelSlug: 'gpt-4o',
-      displayName: 'GPT-4o',
-      maxContextTokens: 128000,
-      supportsStreaming: true,
-      supportsStructuredOutput: true,
-      supportsReasoning: false,
-    },
-    {
-      providerSlug: 'anthropic',
-      modelSlug: 'claude-sonnet-5-5',
-      displayName: 'Claude Sonnet 5.5',
-      maxContextTokens: 1000000,
-      supportsStreaming: true,
-      supportsStructuredOutput: true,
-      supportsReasoning: true,
-    },
-    {
-      providerSlug: 'google',
-      modelSlug: 'gemini-2.5-flash',
-      displayName: 'Gemini 2.5 Flash',
-      maxContextTokens: 1000000,
-      supportsStreaming: true,
-      supportsStructuredOutput: true,
-      supportsReasoning: true,
-    },
-  ] as const;
-
-  for (const m of models) {
-    const providerId = providerIdBySlug.get(m.providerSlug);
+  for (const model of MODEL_CATALOG) {
+    if (model.lifecycleStatus !== 'active') continue;
+    const providerId = providerIdBySlug.get(model.provider);
     if (!providerId) continue;
-
-    await db
-      .insert(aiModels)
-      .values({
-        providerId,
-        modelSlug: m.modelSlug,
-        displayName: m.displayName,
-        maxContextTokens: m.maxContextTokens,
-        isEnabled: true,
-      })
+    const { modelId: modelSlug, displayName, capabilities } = model;
+    const [stored] = await db.insert(aiModels)
+      .values({ providerId, modelSlug, displayName, maxContextTokens: capabilities.maxContextTokens })
       .onConflictDoUpdate({
         target: [aiModels.providerId, aiModels.modelSlug],
-        set: { displayName: m.displayName, maxContextTokens: m.maxContextTokens, isEnabled: true },
-      });
-
-    const [modelRow] = await db
-      .select()
-      .from(aiModels)
-      .where(eq(aiModels.modelSlug, m.modelSlug))
-      .limit(1);
-
-    if (modelRow) {
-      await db
-        .insert(aiModelCapabilities)
-        .values({
-          modelId: modelRow.id,
-          supportsStreaming: m.supportsStreaming,
-          supportsStructuredOutput: m.supportsStructuredOutput,
-          supportsReasoning: m.supportsReasoning,
-        })
-        .onConflictDoUpdate({
-          target: aiModelCapabilities.modelId,
-          set: {
-            supportsStreaming: m.supportsStreaming,
-            supportsStructuredOutput: m.supportsStructuredOutput,
-            supportsReasoning: m.supportsReasoning,
-          },
-        });
-    }
+        set: { displayName, maxContextTokens: capabilities.maxContextTokens },
+      })
+      .returning({ id: aiModels.id });
+    if (!stored) throw new Error('AI model seed did not return an ID');
+    await db.insert(aiModelCapabilities)
+      .values({
+        modelId: stored.id,
+        supportsStreaming: capabilities.supportsStreaming,
+        supportsStructuredOutput: capabilities.supportsStructuredOutput,
+        supportsReasoning: capabilities.supportsReasoning,
+      })
+      .onConflictDoNothing();
   }
 
   const [defaultModel] = await db
     .select()
     .from(aiModels)
-    .where(eq(aiModels.modelSlug, 'gemini-2.5-flash'))
+    .where(eq(aiModels.modelSlug, 'gemini-3.5-flash-lite'))
     .limit(1);
 
   if (defaultModel) {

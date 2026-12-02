@@ -37,7 +37,7 @@ describe('classifyProviderError', () => {
 
     expect(classifyProviderError(new Error('insufficient_quota billing'), 'openai')).toMatchObject({
       category: 'quota',
-      code: 'QUOTA_EXCEEDED',
+      code: 'PROVIDER_QUOTA_EXCEEDED',
       retryable: false,
     });
 

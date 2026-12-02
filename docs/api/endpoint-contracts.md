@@ -107,14 +107,13 @@
 
 ### 3.1 `POST /api/prompts/{promptId}/execute`
 - **Auth & AuthZ**: Owner only (`prompts.user_id === session.user.id`).
-- **Request**: `{ versionNumber: number, provider: 'openai'|'anthropic'|'google', modelId: string, variables: Record<string, string>, stream?: boolean, contextSnapshotId?: string, phasePromptId?: string }`.
+- **Request**: `{ versionNumber: number, provider: 'openai'|'anthropic'|'google', modelId: string, variables: Record<string, string>, stream?: boolean }`. MVP nhận phiên bản Studio đã lưu. Phase execution thuộc V1.1.
 - **Validation**:
   - `versionNumber` phải tồn tại; mọi biến bắt buộc trong `variables_schema` phải có giá trị.
-  - Nếu có `phasePromptId`, bắt buộc `contextSnapshotId` (`BR-004`).
   - Kiểm tra `discoverCapabilities(modelId)` và token budget.
-- **Idempotency**: Hỗ trợ `Idempotency-Key` (tránh bấm đúp chạy 2 lần tốn tiền).
+- **Idempotency**. Header `Idempotency-Key` bắt buộc. Cùng owner/key/payload trả `200 application/json` với `replayed: true` và execution hiện hữu, kể cả request ban đầu là SSE. Cùng key với payload khác trả `409 CONFLICT_STATE`.
 - **Rate Limit / Quota**: Bắt buộc qua `QuotaGuard`.
-- **Success**: `200 text/event-stream` (theo [streaming-contract.md](file:///d:/Project/BluePromt/docs/api/streaming-contract.md)) hoặc `200 application/json` khi `stream: false`.
+- **Success**. `200 text/event-stream` cho lượt SSE mới, cùng header `X-Execution-Id`, hoặc `200 application/json` khi `stream: false` hay replay. [Streaming contract](streaming-contract.md)
 - **Errors**: `400`, `401`, `403/404`, `422 MODEL_CAPABILITY_MISMATCH`, `429 QUOTA_EXCEEDED`, `429 PROVIDER_RATE_LIMIT`, `502/504`.
 - **Audit Event**: `execution_started`, `execution_succeeded` | `execution_failed` | `execution_cancelled`.
 
@@ -126,7 +125,7 @@
 ### 3.3 `POST /api/executions/{executionId}/cancel`
 - **Auth & AuthZ**: Owner only.
 - **Idempotency**: Idempotent (nếu đã `cancelled` hoặc `succeeded` trả trạng thái hiện tại, không lỗi).
-- **Success (`200`)**: `{ executionId, status: 'cancelled' | 'succeeded' | 'failed' }`.
+- **Success (`200`)**. Trả `{ executionId, status, execution }`. Lượt đang chạy có thể trả `running` và `execution.cancelRequested: true` trong khi worker đang xử lý abort.
 - **Audit Event**: `execution_cancelled`.
 
 ---
@@ -135,26 +134,30 @@
 
 ### 4.1 `GET /api/projects` & `POST /api/projects`
 - **Auth & AuthZ**: `projects.user_id === session.user.id`.
-- **Pagination / Filter**: `?limit=20&cursor=...&status=active|archived`.
-- **`POST` Request**: `{ name, brief }`. Audit: `project_created`.
+- **`GET`** trả `{ projects }` theo thời gian cập nhật giảm dần.
+- **`POST`** nhận `{ name, brief }` và trả `{ project }` với `briefRevision` ban đầu.
 
 ### 4.2 `GET /api/projects/{projectId}` & `PATCH /api/projects/{projectId}`
 - **Auth & AuthZ**: Owner via `projects.user_id === session.user.id`.
-- **`PATCH` Request**: `{ name?, brief?, status?: 'active'|'archived' }`. Khi `brief` đổi, cập nhật cờ `context_stale` nếu có artifact phụ thuộc. Audit: `brief_updated`.
+- **`PATCH`** nhận `{ name, brief, expectedRevision }`. Khi nội dung brief đổi, server tăng `briefRevision`. Request dựa trên revision cũ nhận `409 CONFLICT_STATE`.
 
-### 4.3 `GET /api/projects/{projectId}/requirements`, `POST .../requirements`, `POST .../requirements/extract`
+### 4.3 `/api/projects/{projectId}/requirements`
 - **Auth & AuthZ**: Owner via `projects`.
-- **`POST .../requirements/extract`**: Gọi AI `requirement_extraction` (untrusted brief) + Zod validation; trả danh sách gợi ý để user duyệt lưu (`BR-007`). Audit: `requirements_extracted`.
-- **`POST .../requirements`**: Lưu/thêm requirement `{ code, title, description, priority }`.
+- **`GET`** trả `{ project, requirements, analysis, readiness }`. `analysis` và `readiness` có giá trị `null` khi brief hiện tại chưa được phân tích.
+- **`POST .../requirements`**, **`PATCH .../requirements/{requirementId}`** nhận `{ category, title, description, priority }`, trả `{ requirement }`. Server cấp mã ổn định khi tạo mới.
+- **`POST .../requirements/extract`** nhận `{ locale?: 'vi'|'en', expectedRevision?: number }`. Chạy các tác vụ phân tích trên brief đã lưu và trả cấu trúc như `GET`. Kết quả cho cùng revision được dùng lại.
+- **`POST .../requirements/extract/{analysisId}/{code}`** nhận `{ action: 'accept', requirement: { category, title, description, priority } }` hoặc `{ action: 'discard' }`. Accept lưu item đã duyệt vào project. Cả hai thao tác trả cấu trúc như `GET`.
 
-### 4.4 `GET /api/projects/{projectId}/clarifications` & `POST .../clarifications/{questionId}/answer`
+### 4.4 `/api/projects/{projectId}/clarifications`
 - **Auth & AuthZ**: Owner via `projects`.
-- **`POST .../answer`**: Request `{ answerText, resolutionStatus: 'Confirmed'|'Assumed'|'Rejected' }`. Tạo `clarification_answers` (append-only) và cập nhật/tạo `project_decisions` (`BR-001`). Audit: `clarification_answered`, `decision_status_changed`.
+- **`GET`** trả `{ analysisId, questions, issues, readiness }` cho brief hiện tại.
+- **`POST .../{questionId}/answer`** nhận `{ resolutionStatus: 'Confirmed'|'Assumed'|'Rejected', expectedAnswerId: UUID|null, answerText?: string, suggestionId?: UUID }`. `Confirmed` cần câu trả lời hoặc phương án thuộc chính câu hỏi. `Assumed` chỉ dùng cho câu hỏi tùy chọn. Server lấy actor từ session và ghi answer, decision và history trong một transaction.
+- **`POST .../continue`** nhận `{ analysisId, useDefaults }`. Trả `{ analysisId, readiness, context }` khi các câu hỏi bắt buộc đã `Confirmed`. `useDefaults: true` ghi các mặc định còn `Pending` thành `Assumed`. Khi còn blocker, trả `409 PREREQUISITE_NOT_MET` kèm các ID câu hỏi cần xác nhận.
 
-### 4.5 `GET /api/projects/{projectId}/decisions` & `PATCH .../decisions/{decisionId}`
+### 4.5 `GET /api/projects/{projectId}/decisions`
 - **Auth & AuthZ**: Owner via `projects`.
-- **`GET` Filter**: `?status=Confirmed|Assumed|Pending|Rejected`.
-- **`PATCH` Request**: `{ decisionText?, status?, rationale?, impact?, changeReason? }`. Bắt buộc ghi `decision_history` (append-only) và gắn `context_stale = true` cho artifact chưa khóa (`FLOW-K`). Audit: `decision_status_changed`, `context_stale_flagged`.
+- Trả `{ project, decisions }` kèm lịch sử append-only và cờ `isCurrent` cho quyết định từ brief hiện tại. Trang Decisions lọc theo trạng thái.
+- Prompt 18 cập nhật quyết định qua `/clarifications/{questionId}/answer`. API chỉnh sửa quyết định độc lập và cập nhật `context_stale` thuộc luồng Project Planner và Context.
 
 ### 4.6 `GET /api/projects/{projectId}/documents`
 - **Auth & AuthZ**: Owner via `projects`.
@@ -216,7 +219,7 @@
 
 ### 8.1 `GET /api/usage/quota`
 - **Auth & AuthZ**: Authenticated User (`usage_quotas.user_id === session.user.id`).
-- **Success (`200`)**: `{ dailyRequestLimit, dailyRequestsUsed, monthlyTokenLimit, monthlyTokensUsed, resetAt }`.
+- **Success (`200`)**. `{ dailyRequestLimit, dailyRequestsUsed, dailyResetsAt, monthlyTokenLimit, monthlyTokensAccounted, monthlyResetsAt }`. Giữ alias `monthlyTokensUsed` và `resetAt` để tương thích. Ngân sách tháng bao gồm reservation chưa đối soát.
 
 ### 8.2 `GET /api/usage/history`
 - **Auth & AuthZ**: Authenticated User (`usage_records.user_id === session.user.id`).

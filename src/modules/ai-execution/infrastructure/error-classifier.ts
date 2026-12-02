@@ -53,10 +53,15 @@ export function classifyProviderError(
     }
   }
 
+  const status = typeof error === 'object' && error !== null && 'statusCode' in error
+    ? error.statusCode
+    : undefined;
+  const responseBody = typeof error === 'object' && error !== null && 'responseBody' in error &&
+    typeof error.responseBody === 'string' ? error.responseBody.toLowerCase() : '';
   const rawMsg = error instanceof Error ? error.message.toLowerCase() : '';
 
   if (
-    rawMsg.includes('401') ||
+    status === 401 || rawMsg.includes('401') ||
     rawMsg.includes('invalid api key') ||
     rawMsg.includes('incorrect api key') ||
     rawMsg.includes('unauthorized')
@@ -71,7 +76,7 @@ export function classifyProviderError(
     };
   }
 
-  if (rawMsg.includes('403') || rawMsg.includes('permission') || rawMsg.includes('forbidden')) {
+  if (status === 403 || rawMsg.includes('403') || rawMsg.includes('permission') || rawMsg.includes('forbidden')) {
     return {
       category: 'permission',
       code: 'PROVIDER_PERMISSION_DENIED',
@@ -82,10 +87,10 @@ export function classifyProviderError(
     };
   }
 
-  if (rawMsg.includes('insufficient_quota') || rawMsg.includes('billing')) {
+  if (responseBody.includes('insufficient_quota') || rawMsg.includes('insufficient_quota') || rawMsg.includes('billing')) {
     return {
       category: 'quota',
-      code: 'QUOTA_EXCEEDED',
+      code: 'PROVIDER_QUOTA_EXCEEDED',
       provider,
       httpStatus: 429,
       retryable: false,
@@ -93,7 +98,7 @@ export function classifyProviderError(
     };
   }
 
-  if (rawMsg.includes('429') || rawMsg.includes('rate limit') || rawMsg.includes('too many requests')) {
+  if (status === 429 || rawMsg.includes('429') || rawMsg.includes('rate limit') || rawMsg.includes('too many requests')) {
     return {
       category: 'rate_limit',
       code: 'PROVIDER_RATE_LIMIT',
@@ -105,7 +110,7 @@ export function classifyProviderError(
   }
 
   if (
-    rawMsg.includes('400') ||
+    status === 400 || status === 404 || status === 422 || rawMsg.includes('400') ||
     rawMsg.includes('invalid_request') ||
     rawMsg.includes('context length') ||
     rawMsg.includes('maximum context')
@@ -121,7 +126,7 @@ export function classifyProviderError(
   }
 
   if (
-    rawMsg.includes('timeout') ||
+    status === 408 || status === 504 || rawMsg.includes('timeout') ||
     rawMsg.includes('timed out') ||
     rawMsg.includes('aborted') ||
     (error instanceof Error && error.name === 'TimeoutError')
@@ -137,7 +142,7 @@ export function classifyProviderError(
   }
 
   if (
-    rawMsg.includes('500') ||
+    (typeof status === 'number' && status >= 500) || rawMsg.includes('500') ||
     rawMsg.includes('502') ||
     rawMsg.includes('503') ||
     rawMsg.includes('unavailable') ||

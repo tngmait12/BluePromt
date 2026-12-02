@@ -12,6 +12,11 @@ import {
   uuid,
 } from 'drizzle-orm/pg-core';
 import { userProfiles } from './identity';
+import type { AnalysisIssue } from '@/modules/workspace/domain/analysis-schemas';
+import type {
+  AnalysisTaskMetadata,
+  RequirementDraft,
+} from '@/modules/workspace/domain/workspace-model';
 
 export const projects = pgTable(
   'projects',
@@ -22,6 +27,7 @@ export const projects = pgTable(
       .references(() => userProfiles.id, { onDelete: 'cascade' }),
     name: text('name').notNull(),
     brief: text('brief').notNull().default(''),
+    briefRevision: integer('brief_revision').notNull().default(1),
     status: text('status').notNull().default('active'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
@@ -30,6 +36,23 @@ export const projects = pgTable(
     check('chk_projects_status', sql`${table.status} IN ('active', 'archived')`),
     index('idx_projects_user_updated').on(table.userId, table.updatedAt),
   ],
+);
+
+export const projectAnalyses = pgTable(
+  'project_analyses',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    projectId: uuid('project_id')
+      .notNull()
+      .references(() => projects.id, { onDelete: 'cascade' }),
+    briefRevision: integer('brief_revision').notNull(),
+    brief: text('brief').notNull(),
+    requirements: jsonb('requirements').$type<RequirementDraft[]>().notNull(),
+    issues: jsonb('issues').$type<AnalysisIssue[]>().notNull(),
+    tasks: jsonb('tasks').$type<AnalysisTaskMetadata[]>().notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [uniqueIndex('uq_project_analyses_revision').on(table.projectId, table.briefRevision)],
 );
 
 export const projectRequirements = pgTable(
@@ -42,53 +65,75 @@ export const projectRequirements = pgTable(
     code: text('code').notNull(),
     title: text('title').notNull(),
     description: text('description').notNull(),
+    category: text('category').notNull().default('functional'),
     priority: text('priority').notNull(),
     status: text('status').notNull().default('draft'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [
-    check(
-      'chk_proj_req_priority',
-      sql`${table.priority} IN ('must', 'should', 'could', 'wont')`,
-    ),
+    check('chk_proj_req_priority', sql`${table.priority} IN ('must', 'should', 'could', 'wont')`),
     uniqueIndex('uq_proj_req_code').on(table.projectId, table.code),
     index('idx_proj_req_project').on(table.projectId, table.priority),
   ],
 );
 
-export const clarificationQuestions = pgTable('clarification_questions', {
-  id: uuid('id').defaultRandom().primaryKey(),
-  projectId: uuid('project_id')
-    .notNull()
-    .references(() => projects.id, { onDelete: 'cascade' }),
-  questionText: text('question_text').notNull(),
-  reason: text('reason'),
-  suggestedOptions: jsonb('suggested_options').$type<string[]>().notNull().default([]),
-  status: text('status').notNull().default('pending'),
-  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
-});
+export const clarificationQuestions = pgTable(
+  'clarification_questions',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    projectId: uuid('project_id')
+      .notNull()
+      .references(() => projects.id, { onDelete: 'cascade' }),
+    questionText: text('question_text').notNull(),
+    reason: text('reason'),
+    suggestedOptions: jsonb('suggested_options').$type<string[]>().notNull().default([]),
+    analysisId: uuid('analysis_id').references(() => projectAnalyses.id, { onDelete: 'cascade' }),
+    issueCodes: jsonb('issue_codes').$type<string[]>().notNull().default([]),
+    required: boolean('required').notNull().default(false),
+    position: integer('position').notNull().default(0),
+    status: text('status').notNull().default('pending'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [index('idx_clarification_analysis').on(table.analysisId, table.position)],
+);
 
-export const clarificationAnswers = pgTable('clarification_answers', {
-  id: uuid('id').defaultRandom().primaryKey(),
-  questionId: uuid('question_id')
-    .notNull()
-    .references(() => clarificationQuestions.id, { onDelete: 'cascade' }),
-  answerText: text('answer_text').notNull(),
-  resolutionStatus: text('resolution_status').notNull(),
-  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
-});
+export const clarificationAnswers = pgTable(
+  'clarification_answers',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    questionId: uuid('question_id')
+      .notNull()
+      .references(() => clarificationQuestions.id, { onDelete: 'cascade' }),
+    answerText: text('answer_text').notNull(),
+    resolutionStatus: text('resolution_status').notNull(),
+    actorUserId: uuid('actor_user_id').references(() => userProfiles.id, { onDelete: 'restrict' }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [index('idx_clarification_answer_latest').on(table.questionId, table.createdAt)],
+);
 
-export const projectSuggestions = pgTable('project_suggestions', {
-  id: uuid('id').defaultRandom().primaryKey(),
-  projectId: uuid('project_id')
-    .notNull()
-    .references(() => projects.id, { onDelete: 'cascade' }),
-  category: text('category').notNull(),
-  content: text('content').notNull(),
-  status: text('status').notNull().default('pending'),
-  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
-});
+export const projectSuggestions = pgTable(
+  'project_suggestions',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    projectId: uuid('project_id')
+      .notNull()
+      .references(() => projects.id, { onDelete: 'cascade' }),
+    category: text('category').notNull(),
+    content: text('content').notNull(),
+    status: text('status').notNull().default('pending'),
+    questionId: uuid('question_id').references(() => clarificationQuestions.id, {
+      onDelete: 'cascade',
+    }),
+    pros: text('pros'),
+    cons: text('cons'),
+    isDefault: boolean('is_default').notNull().default(false),
+    position: integer('position').notNull().default(0),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [index('idx_project_suggestions_question').on(table.questionId, table.position)],
+);
 
 export const projectDecisions = pgTable(
   'project_decisions',
@@ -98,6 +143,9 @@ export const projectDecisions = pgTable(
       .notNull()
       .references(() => projects.id, { onDelete: 'cascade' }),
     code: text('code').notNull(),
+    questionId: uuid('question_id').references(() => clarificationQuestions.id, {
+      onDelete: 'set null',
+    }),
     topic: text('topic').notNull(),
     decisionText: text('decision_text').notNull(),
     status: text('status').notNull(),
@@ -112,6 +160,7 @@ export const projectDecisions = pgTable(
       sql`${table.status} IN ('Confirmed', 'Assumed', 'Pending', 'Rejected')`,
     ),
     uniqueIndex('uq_project_decisions_code').on(table.projectId, table.code),
+    uniqueIndex('uq_project_decisions_question').on(table.questionId),
   ],
 );
 
