@@ -441,8 +441,10 @@ export async function readProjectContext(tx: Transaction, project: ProjectRow) {
     Confirmed: [],
     Rejected: [],
   };
+  const decisionVersions = new Map<string, string>();
   for (const { decision, analysisId } of await readDecisions(tx, project.id)) {
     if (analysisId !== null && analysisId !== state.analysis?.id) continue;
+    decisionVersions.set(decision.id, decision.updatedAt.toISOString());
     const status = decision.status as DecisionStatus;
     decisions[status].push({
       id: decision.id,
@@ -471,6 +473,7 @@ export async function readProjectContext(tx: Transaction, project: ProjectRow) {
       decisions,
       notes,
     } satisfies ProjectContext,
+    decisionVersions,
     candidates: state.analysis?.requirements ?? [],
   };
 }

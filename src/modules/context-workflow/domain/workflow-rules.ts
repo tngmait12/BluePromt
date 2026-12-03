@@ -1,6 +1,7 @@
 import { AppError } from '@/shared/errors/app-error';
 import type {
   Phase,
+  PhaseOutput,
   PhaseStatus,
   Roadmap,
   WorkflowGraph,
@@ -22,6 +23,15 @@ export function prerequisitesNotMet(blockers: string[]): never {
 }
 function unique(values: (string | number)[], label: string) {
   if (new Set(values).size !== values.length) invalid(`${label} không được trùng.`);
+}
+
+export function assertPhaseOutputs(phase: Phase, outputs: PhaseOutput[]) {
+  unique(
+    outputs.map((o) => o.deliverableKey),
+    'Deliverable key',
+  );
+  if (outputs.some((o) => !phase.deliverables.some((d) => d.key === o.deliverableKey)))
+    invalid('Deliverable không tồn tại.');
 }
 
 /** Kahn layers describe possible concurrency; display order never creates an edge. */
@@ -97,6 +107,8 @@ export function phaseBlockers(roadmap: Roadmap, phase: Phase, sources: WorkflowS
       blockers.push(
         `${prerequisite?.title ?? edge.dependsOnPhaseKey} phải Approved (hiện tại: ${prerequisite?.status ?? 'thiếu'}).`,
       );
+    else if (sources.impactedPhaseIds?.has(prerequisite.id))
+      blockers.push(`${prerequisite.title} cần được xem lại và duyệt phiên bản hiện tại.`);
   }
   if (sources.clarificationBlocked)
     blockers.push('Còn câu hỏi làm rõ bắt buộc chưa được xác nhận.');
@@ -189,6 +201,7 @@ export function roadmapPresentation(roadmap: Roadmap, sources: WorkflowSources) 
       return {
         key: phase.key,
         blockers,
+        contextStale: sources.impactedPhaseIds?.has(phase.id) ?? false,
         canGeneratePrompt: ['Ready', 'Running'].includes(phase.status) && !blockers.length,
       };
     }),

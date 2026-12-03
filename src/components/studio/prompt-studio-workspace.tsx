@@ -27,6 +27,7 @@ type MobileTab = 'input' | 'analysis' | 'result';
 interface StudioProps {
   initialMode: 'general' | 'technical';
   initialLanguage: 'vi' | 'en';
+  initialDraft?: { title: string; content: string };
 }
 
 interface ApiErrorState {
@@ -35,8 +36,8 @@ interface ApiErrorState {
   lastAction: 'analyze' | 'generate' | 'save';
 }
 
-export function PromptStudioWorkspace({ initialMode, initialLanguage }: StudioProps) {
-  const [mobileTab, setMobileTab] = useState<MobileTab>('input');
+export function PromptStudioWorkspace({ initialMode, initialLanguage, initialDraft }: StudioProps) {
+  const [mobileTab, setMobileTab] = useState<MobileTab>(initialDraft ? 'result' : 'input');
   const [rawInput, setRawInput] = useState('');
   const [mode, setMode] = useState<'general' | 'technical'>(initialMode);
   const [outputLanguage, setOutputLanguage] = useState<'vi' | 'en'>(initialLanguage);
@@ -52,7 +53,7 @@ export function PromptStudioWorkspace({ initialMode, initialLanguage }: StudioPr
     null,
   );
   const [generated, setGenerated] = useState<GenerateFinalPromptOutput | null>(null);
-  const [editedFinalPrompt, setEditedFinalPrompt] = useState('');
+  const [editedFinalPrompt, setEditedFinalPrompt] = useState(initialDraft?.content ?? '');
   const [editedSystemPrompt, setEditedSystemPrompt] = useState('');
 
   const [savedPromptId, setSavedPromptId] = useState<string | undefined>(undefined);
@@ -181,7 +182,7 @@ export function PromptStudioWorkspace({ initialMode, initialLanguage }: StudioPr
   }
 
   async function handleSaveVersion() {
-    if (!analysis || !editedFinalPrompt.trim()) return;
+    if ((!analysis && !initialDraft) || !editedFinalPrompt.trim()) return;
     setProviderError(null);
     setIsSaving(true);
 
@@ -191,11 +192,14 @@ export function PromptStudioWorkspace({ initialMode, initialLanguage }: StudioPr
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           promptId: savedPromptId,
-          title: analysis.title,
-          taskType: analysis.taskType,
+          title: analysis?.title ?? initialDraft!.title.slice(0, 120),
+          taskType: analysis?.taskType ?? 'general',
           content: editedFinalPrompt,
           systemPrompt: mode === 'technical' && editedSystemPrompt ? editedSystemPrompt : null,
-          variablesSchema: generated?.variables ?? analysis.variables,
+          variablesSchema:
+            generated?.variables ??
+            analysis?.variables ??
+            detectedVariables.map((name) => ({ name, description: name, required: true })),
           analysisResult: analysis,
           changeSummary: taskMeta
             ? `Generated via ${taskMeta.taskId}@${taskMeta.templateVersion}`
@@ -236,14 +240,15 @@ export function PromptStudioWorkspace({ initialMode, initialLanguage }: StudioPr
   }
 
   function handleExport(format: 'markdown' | 'json') {
-    if (!analysis || !editedFinalPrompt) return;
+    if ((!analysis && !initialDraft) || !editedFinalPrompt) return;
+    const title = analysis?.title ?? initialDraft!.title;
     const text = formatPromptExport(format, {
-      title: analysis.title,
-      taskType: analysis.taskType,
+      title,
+      taskType: analysis?.taskType ?? 'general',
       outputLanguage,
       systemPrompt: mode === 'technical' && editedSystemPrompt ? editedSystemPrompt : null,
       finalPrompt: editedFinalPrompt,
-      variables: generated?.variables ?? analysis.variables,
+      variables: generated?.variables ?? analysis?.variables ?? [],
       taskTemplateVersion: taskMeta ? `${taskMeta.taskId}@${taskMeta.templateVersion}` : undefined,
     });
     const blob = new Blob([text], {
@@ -252,7 +257,7 @@ export function PromptStudioWorkspace({ initialMode, initialLanguage }: StudioPr
     const url = URL.createObjectURL(blob);
     const anchor = document.createElement('a');
     anchor.href = url;
-    anchor.download = `${analysis.title.toLowerCase().replace(/[^a-z0-9]+/gi, '-') || 'prompt'}.${format === 'json' ? 'json' : 'md'}`;
+    anchor.download = `${title.toLowerCase().replace(/[^a-z0-9]+/gi, '-') || 'prompt'}.${format === 'json' ? 'json' : 'md'}`;
     anchor.click();
     URL.revokeObjectURL(url);
   }
@@ -281,7 +286,11 @@ export function PromptStudioWorkspace({ initialMode, initialLanguage }: StudioPr
       </div>
 
       {/* Mobile Tabs (never force 3-column on small screens) */}
-      <div role="tablist" aria-label="Các bước Prompt Studio" className="grid grid-cols-3 gap-1 rounded-md border bg-muted p-1 lg:hidden">
+      <div
+        role="tablist"
+        aria-label="Các bước Prompt Studio"
+        className="grid grid-cols-3 gap-1 rounded-md border bg-muted p-1 lg:hidden"
+      >
         {(
           [
             { id: 'input', label: '1. Nhập liệu' },
@@ -401,12 +410,7 @@ export function PromptStudioWorkspace({ initialMode, initialLanguage }: StudioPr
                 onChange={(e) =>
                   setTaskType(
                     e.target.value as
-                      | 'general'
-                      | 'writing'
-                      | 'coding'
-                      | 'analysis'
-                      | 'extraction'
-                      | 'planning',
+                      'general' | 'writing' | 'coding' | 'analysis' | 'extraction' | 'planning',
                   )
                 }
                 className="w-full rounded-md border bg-background px-2.5 py-1.5 text-xs"
@@ -453,12 +457,7 @@ export function PromptStudioWorkspace({ initialMode, initialLanguage }: StudioPr
             />
           </div>
 
-          <Button
-            type="button"
-            className="w-full"
-            disabled={isAnalyzing}
-            onClick={handleAnalyze}
-          >
+          <Button type="button" className="w-full" disabled={isAnalyzing} onClick={handleAnalyze}>
             {isAnalyzing ? (
               <>
                 <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
@@ -649,6 +648,11 @@ export function PromptStudioWorkspace({ initialMode, initialLanguage }: StudioPr
           )}
         >
           <h2 className="text-sm font-semibold">Final Prompt</h2>
+          {initialDraft && (
+            <p className="text-xs text-muted-foreground">
+              Bản nháp độc lập từ phase prompt. Kết quả chạy theo phase được ghi nhận từ prompt gốc.
+            </p>
+          )}
 
           {!editedFinalPrompt ? (
             <p className="py-12 text-center text-xs text-muted-foreground">
@@ -704,12 +708,7 @@ export function PromptStudioWorkspace({ initialMode, initialLanguage }: StudioPr
                   )}
                   Copy
                 </Button>
-                <Button
-                  type="button"
-                  size="sm"
-                  disabled={isSaving}
-                  onClick={handleSaveVersion}
-                >
+                <Button type="button" size="sm" disabled={isSaving} onClick={handleSaveVersion}>
                   <Save className="h-3.5 w-3.5" aria-hidden="true" />
                   {isSaving ? 'Đang lưu...' : 'Save Version'}
                 </Button>

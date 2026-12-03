@@ -1,6 +1,7 @@
 'use client';
 
 import { useState } from 'react';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { Download, RotateCcw, Save, Sparkles } from 'lucide-react';
 import { toast } from 'sonner';
@@ -13,13 +14,17 @@ import {
 } from '@/modules/prompt-studio/domain/lifecycle-schemas';
 import type { PromptDetailWithVersions } from '@/modules/prompt-studio/infrastructure/drizzle-library-repository';
 
-export function VersionManagerView({ initialData, initialExecutionVersion }: {
+export function VersionManagerView({
+  initialData,
+  initialExecutionVersion,
+}: {
   initialData: PromptDetailWithVersions;
   initialExecutionVersion?: number;
 }) {
   const router = useRouter();
   const [data, setData] = useState<PromptDetailWithVersions>(initialData);
   const latest = data.versions[0];
+  const phaseOrigin = data.phaseOrigin;
 
   const [draftContent, setDraftContent] = useState(latest?.content ?? '');
   const [changeSummary, setChangeSummary] = useState('');
@@ -86,7 +91,9 @@ export function VersionManagerView({ initialData, initialExecutionVersion }: {
     });
     const json = await res.json();
     if (res.ok && json.ok) {
-      toast.success(`Đã khôi phục v${versionNumber} thành phiên bản mới v${json.data.versionNumber}.`);
+      toast.success(
+        `Đã khôi phục v${versionNumber} thành phiên bản mới v${json.data.versionNumber}.`,
+      );
       await refreshDetail();
     } else {
       toast.error(json?.error?.message ?? 'Không thể khôi phục phiên bản.');
@@ -119,8 +126,8 @@ export function VersionManagerView({ initialData, initialExecutionVersion }: {
         <div>
           <h1 className="text-2xl font-semibold tracking-tight">{data.prompt.title}</h1>
           <p className="text-xs text-muted-foreground">
-            Phiên bản hiện tại: v{data.prompt.latestVersionNumber} · Tổng{' '}
-            {data.versions.length} phiên bản bất biến
+            Phiên bản hiện tại: v{data.prompt.latestVersionNumber} · Tổng {data.versions.length}{' '}
+            phiên bản bất biến
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -139,12 +146,14 @@ export function VersionManagerView({ initialData, initialExecutionVersion }: {
         </div>
       </div>
 
-      <PromptExecutionPanel
-        key={initialExecutionVersion ?? 'latest'}
-        promptId={data.prompt.id}
-        versions={data.versions}
-        initialVersionNumber={initialExecutionVersion}
-      />
+      {!phaseOrigin?.projectArchived && (
+        <PromptExecutionPanel
+          key={initialExecutionVersion ?? 'latest'}
+          promptId={data.prompt.id}
+          versions={data.versions}
+          initialVersionNumber={initialExecutionVersion}
+        />
+      )}
 
       <div className="grid gap-6 lg:grid-cols-12">
         {/* Left: Immutable Version History */}
@@ -158,15 +167,17 @@ export function VersionManagerView({ initialData, initialExecutionVersion }: {
                     <Badge variant="outline">v{ver.versionNumber}</Badge>
                     <Badge variant="secondary">{ver.sourceType}</Badge>
                   </div>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => handleRestore(ver.versionNumber)}
-                  >
-                    <RotateCcw className="h-3 w-3" aria-hidden="true" />
-                    Restore
-                  </Button>
+                  {!phaseOrigin && (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => handleRestore(ver.versionNumber)}
+                    >
+                      <RotateCcw className="h-3 w-3" aria-hidden="true" />
+                      Restore
+                    </Button>
+                  )}
                 </div>
                 {ver.changeSummary && (
                   <p className="mt-1.5 text-muted-foreground">{ver.changeSummary}</p>
@@ -179,40 +190,75 @@ export function VersionManagerView({ initialData, initialExecutionVersion }: {
         {/* Right: Editor, Evaluation & Diff */}
         <div className="space-y-6 lg:col-span-8">
           {/* Edit & Save New Version */}
-          <form onSubmit={handleSaveNewVersion} className="space-y-3 rounded-lg border bg-card p-4">
-            <div className="flex items-center justify-between">
-              <h2 className="text-sm font-semibold">Chỉnh sửa &amp; Lưu phiên bản mới</h2>
-              <Button type="button" variant="outline" size="sm" disabled={isEvaluating} onClick={handleEvaluate}>
-                <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
-                {isEvaluating ? 'Đang đánh giá...' : 'Đánh giá chất lượng'}
-              </Button>
-            </div>
-            <textarea
-              aria-label="Nội dung prompt"
-              rows={7}
-              value={draftContent}
-              onChange={(e) => setDraftContent(e.target.value)}
-              className="w-full rounded-md border bg-background p-2.5 font-mono text-xs"
-            />
-            <div className="flex flex-col gap-2 sm:flex-row">
-              <input
-                type="text"
-                aria-label="Change summary"
-                value={changeSummary}
-                onChange={(e) => setChangeSummary(e.target.value)}
-                placeholder="Mô tả thay đổi (change summary)..."
-                className="flex-1 rounded-md border bg-background px-3 py-1.5 text-xs"
+          {phaseOrigin ? (
+            <section className="space-y-3 rounded-lg border bg-card p-4">
+              <h2 className="text-sm font-semibold">Nội dung phase prompt</h2>
+              <pre className="max-h-96 overflow-auto whitespace-pre-wrap break-words text-xs">
+                {latest?.content}
+              </pre>
+              <div className="flex flex-wrap gap-2">
+                <Button variant="outline" asChild>
+                  <Link href={`/projects/${phaseOrigin.projectId}/roadmap/${phaseOrigin.phaseId}`}>
+                    Mở phase và snapshot
+                  </Link>
+                </Button>
+                {!phaseOrigin.projectArchived && (
+                  <Button variant="outline" asChild>
+                    <Link href={`/studio?draftFrom=${data.prompt.id}`}>
+                      Mở bản nháp trong Studio
+                    </Link>
+                  </Button>
+                )}
+              </div>
+            </section>
+          ) : (
+            <form
+              onSubmit={handleSaveNewVersion}
+              className="space-y-3 rounded-lg border bg-card p-4"
+            >
+              <div className="flex items-center justify-between">
+                <h2 className="text-sm font-semibold">Chỉnh sửa &amp; Lưu phiên bản mới</h2>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={isEvaluating}
+                  onClick={handleEvaluate}
+                >
+                  <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+                  {isEvaluating ? 'Đang đánh giá...' : 'Đánh giá chất lượng'}
+                </Button>
+              </div>
+              <textarea
+                aria-label="Nội dung prompt"
+                rows={7}
+                value={draftContent}
+                onChange={(e) => setDraftContent(e.target.value)}
+                className="w-full rounded-md border bg-background p-2.5 font-mono text-xs"
               />
-              <Button type="submit" size="sm" disabled={isSaving}>
-                <Save className="h-3.5 w-3.5" aria-hidden="true" />
-                {isSaving ? 'Đang lưu...' : 'Lưu thành version mới'}
-              </Button>
-            </div>
-          </form>
+              <div className="flex flex-col gap-2 sm:flex-row">
+                <input
+                  type="text"
+                  aria-label="Change summary"
+                  value={changeSummary}
+                  onChange={(e) => setChangeSummary(e.target.value)}
+                  placeholder="Mô tả thay đổi (change summary)..."
+                  className="flex-1 rounded-md border bg-background px-3 py-1.5 text-xs"
+                />
+                <Button type="submit" size="sm" disabled={isSaving}>
+                  <Save className="h-3.5 w-3.5" aria-hidden="true" />
+                  {isSaving ? 'Đang lưu...' : 'Lưu thành version mới'}
+                </Button>
+              </div>
+            </form>
+          )}
 
           {/* 7-Dimension Quality Evaluation */}
           {evaluation && (
-            <section aria-label="Kết quả đánh giá chất lượng" className="space-y-3 rounded-lg border bg-card p-4">
+            <section
+              aria-label="Kết quả đánh giá chất lượng"
+              className="space-y-3 rounded-lg border bg-card p-4"
+            >
               <div className="flex items-center justify-between">
                 <h2 className="text-sm font-semibold">Đánh giá chất lượng (7 khía cạnh)</h2>
                 <Badge variant="outline">Heuristic Score: {evaluation.overallScore}/100</Badge>
@@ -254,7 +300,10 @@ export function VersionManagerView({ initialData, initialExecutionVersion }: {
 
           {/* Version Diff Comparison */}
           {diff && data.versions.length >= 2 && (
-            <section aria-label="So sánh phiên bản" className="space-y-3 rounded-lg border bg-card p-4">
+            <section
+              aria-label="So sánh phiên bản"
+              className="space-y-3 rounded-lg border bg-card p-4"
+            >
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h2 className="text-sm font-semibold">So sánh hai phiên bản</h2>
                 <div className="flex items-center gap-2 text-xs">

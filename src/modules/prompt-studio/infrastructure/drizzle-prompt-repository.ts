@@ -1,7 +1,7 @@
 import 'server-only';
 import { eq } from 'drizzle-orm';
 import { getDb } from '@/infrastructure/db/client';
-import { prompts, promptVersions } from '@/infrastructure/db/schema';
+import { phasePrompts, prompts, promptVersions } from '@/infrastructure/db/schema';
 import { assertResourceOwnership } from '@/modules/identity/application/auth-guards';
 import { AppError } from '@/shared/errors/app-error';
 import type {
@@ -47,6 +47,16 @@ export class DrizzlePromptRepository implements PromptRepositoryPort {
         }
 
         assertResourceOwnership(actorUserId, existing.userId);
+        const [phaseOrigin] = await tx
+          .select({ id: phasePrompts.id })
+          .from(phasePrompts)
+          .where(eq(phasePrompts.promptId, targetPromptId));
+        if (phaseOrigin)
+          throw new AppError({
+            code: 'CONFLICT_STATE',
+            statusCode: 409,
+            message: 'Hãy tạo phiên bản phase prompt mới từ Roadmap hoặc lưu bản nháp độc lập.',
+          });
         nextVersionNumber = existing.latestVersionNumber + 1;
 
         await tx

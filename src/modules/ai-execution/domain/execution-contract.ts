@@ -95,6 +95,12 @@ export interface ExecutionSummary {
   cancelRequested: boolean;
   error: ExecutionError | null;
   usage: NormalizedAIUsage | null;
+  phaseContext?: {
+    projectId: string;
+    phaseId: string;
+    phasePromptId: string;
+    contextSnapshotId: string;
+  };
 }
 
 export interface ExecutionDetail extends ExecutionSummary {

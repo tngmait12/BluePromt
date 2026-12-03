@@ -224,7 +224,18 @@ Các endpoint thực tế dưới `/api/projects/{projectId}` dùng session/owne
 
 Status: `Draft`, `Ready`, `Running`, `Review`, `Approved`, `Blocked`, `Failed`, `Skipped`. Ready/Running/Review/Approved kiểm tra dependency Approved và required inputs từ server. Review/Approved cần đủ deliverables. Cycle trả 400 `INVALID_DEPENDENCY_CYCLE`; self/dangling/duplicate graph trả 400; version conflict/invalid transition/archive trả 409. Cross-owner/project trả 404.
 
-Các mục 6.1–6.5 bên dưới là **thiết kế mở rộng chưa triển khai** (Prompt 22–23), không phải danh sách route đang chạy. Roadmap hiện tại dùng template xác định, không gọi task AI `roadmap_generation`.
+### Triển khai Prompt 22 (2026-12-03)
+
+`GET /api/projects/{projectId}/phases/{phaseId}` trả detail và lịch sử prompt/snapshot/output theo phase. Roadmap trả `contextStale` và blockers trên từng item của `presentation.phases`. Các endpoint ghi bên dưới dùng `expectedRevision` của roadmap. Các lần gọi đồng thời vào cùng revision chỉ ghi thành công một lần.
+
+| POST dưới `/api/projects/{projectId}/phases/{phaseId}` | Input và kết quả                                                                                                                |
+| ------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------- |
+| `/prompt`                                              | `{ expectedRevision, selection?: { requirementIds?, decisionIds? }, budget? }` → 201, prompt version liên kết snapshot bất biến |
+| `/outputs`                                             | `{ expectedRevision, phasePromptId, executionId?, outputs?, note }` → 201, output version chuyển sang review                    |
+| `/approve`                                             | `{ expectedRevision, outputId, decision, note }` → 201, output version có phê duyệt, yêu cầu sửa hoặc từ chối                   |
+| `/reopen`                                              | `{ expectedRevision, note }` → 200, mở lại phase `Approved` cần review khi đủ prerequisite                                      |
+
+Execution gắn phase trả `phaseContext` gồm `projectId`, `phaseId`, `phasePromptId`, `contextSnapshotId` cùng `promptVersionId` hiện có. Xem [báo cáo triển khai](../implementation/sprint-6-context-and-approval.md) để biết rule chọn nguồn, versioning và mã lỗi.
 
 ### 6.1 `GET /api/workflow-templates`
 
@@ -235,22 +246,9 @@ Các mục 6.1–6.5 bên dưới là **thiết kế mở rộng chưa triển k
 - **Auth & AuthZ**: Owner via `projects`.
 - **Behavior**: Gọi `roadmap_generation`, validate DAG không có chu trình (`400 INVALID_DEPENDENCY_CYCLE` nếu lỗi) và lưu `project_phases` + `phase_dependencies`. Audit: `roadmap_generated`.
 
-### 6.3 `GET /api/projects/{projectId}/phases` & `POST .../phases/{phaseId}/prompt`
+### 6.3 Đọc phase và snapshot
 
-- **Auth & AuthZ**: Owner via `projects`.
-- **`POST .../prompt`**: Đóng băng `context_snapshots`, gọi `phase_prompt_generation`, lưu `prompt_versions` + `phase_prompts`. Audit: `context_snapshot_created`, `phase_prompt_generated`.
-
-### 6.4 `POST /api/projects/{projectId}/phases/{phaseId}/approve`
-
-- **Auth & AuthZ**: Owner via `projects`.
-- **Request**: `{ decision: 'approved' | 'rejected', notes?: string }`.
-- **Validation**: Nếu `decision === 'approved'`, kiểm tra toàn bộ `phase_dependencies` đều đã `approved`; nếu chưa, trả `409 PREREQUISITE_NOT_MET` (`BR-002`). Ghi `phase_approvals` (append-only).
-- **Idempotency**: Hỗ trợ `Idempotency-Key`.
-- **Audit Event**: `phase_approved` | `phase_rejected`.
-
-### 6.5 `GET /api/projects/{projectId}/context/snapshots`
-
-- **Auth & AuthZ**: Owner via `projects`. Trả danh sách `context_snapshots` bất biến theo `createdAt DESC`.
+`GET /api/projects/{projectId}/roadmap` liệt kê phase. `GET /api/projects/{projectId}/phases/{phaseId}` đọc các snapshot bất biến của phase.
 
 ---
 

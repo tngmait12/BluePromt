@@ -655,8 +655,13 @@ paths:
         in: path
         required: true
         schema: { type: string, format: uuid }
+    get:
+      summary: Read phase context, readiness, snapshots, execution references and output approvals (Prompt 22)
+      responses:
+        '200': { description: Phase detail and immutable history in the Workspace envelope }
+        '404': { $ref: '#/components/responses/ForbiddenOrNotFound' }
     patch:
-      summary: Explicit phase status transition or Running deliverable update (Prompt 21)
+      summary: Explicit phase status transition or Running deliverable update
       requestBody:
         required: true
         content:
@@ -743,8 +748,8 @@ paths:
         '200': { description: Phase list }
   /projects/{projectId}/phases/{phaseId}/prompt:
     post:
-      summary: Planned context snapshot and phase prompt generation (Prompt 22, not implemented)
-      parameters:
+      summary: Freeze selected context and generate a versioned phase prompt
+      parameters: &phaseArtifactPath
         - name: projectId
           in: path
           required: true
@@ -753,27 +758,117 @@ paths:
           in: path
           required: true
           schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [expectedRevision]
+              properties:
+                expectedRevision: { type: integer, minimum: 1 }
+                budget: { type: integer, minimum: 1024, maximum: 64000, default: 24000 }
+                selection:
+                  type: object
+                  additionalProperties: false
+                  properties:
+                    requirementIds:
+                      {
+                        type: array,
+                        uniqueItems: true,
+                        maxItems: 100,
+                        items: { type: string, format: uuid },
+                      }
+                    decisionIds:
+                      {
+                        type: array,
+                        uniqueItems: true,
+                        maxItems: 100,
+                        items: { type: string, format: uuid },
+                      }
       responses:
         '201': { description: Phase prompt and context snapshot created }
+        '404': { $ref: '#/components/responses/ForbiddenOrNotFound' }
+        '409': { description: Prerequisite or revision conflict }
+        '422': { description: Phase prompt exceeds the selected context budget }
+  /projects/{projectId}/phases/{phaseId}/outputs:
+    post:
+      summary: Submit a versioned phase output for review
+      parameters: *phaseArtifactPath
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [expectedRevision, phasePromptId, note]
+              properties:
+                expectedRevision: { type: integer, minimum: 1 }
+                phasePromptId: { type: string, format: uuid }
+                executionId: { type: string, format: uuid }
+                note: { type: string, minLength: 1, maxLength: 2000 }
+                outputs:
+                  type: array
+                  maxItems: 30
+                  items:
+                    type: object
+                    additionalProperties: false
+                    required: [deliverableKey, content]
+                    properties:
+                      deliverableKey: { type: string }
+                      content: { type: string, minLength: 1, maxLength: 12000 }
+      responses:
+        '201': { description: Output version awaiting review }
+        '404': { $ref: '#/components/responses/ForbiddenOrNotFound' }
+        '409':
+          {
+            description: 'Missing inputs or deliverables, stale snapshot, invalid state or revision conflict',
+          }
   /projects/{projectId}/phases/{phaseId}/approve:
     post:
-      summary: Planned versioned phase artifact approval (Prompt 22, not implemented)
-      parameters:
-        - name: projectId
-          in: path
-          required: true
-          schema: { type: string, format: uuid }
-        - name: phaseId
-          in: path
-          required: true
-          schema: { type: string, format: uuid }
-        - $ref: '#/components/parameters/IdempotencyKey'
+      summary: Approve, request revision or reject the current output version
+      parameters: *phaseArtifactPath
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [expectedRevision, outputId, decision, note]
+              properties:
+                expectedRevision: { type: integer, minimum: 1 }
+                outputId: { type: string, format: uuid }
+                decision: { enum: [approved, changes_requested, rejected] }
+                note: { type: string, minLength: 1, maxLength: 2000 }
       responses:
-        '200': { description: Phase approval recorded }
-        '409': { description: Prerequisite phase not met }
+        '201': { description: Output version with recorded review }
+        '404': { $ref: '#/components/responses/ForbiddenOrNotFound' }
+        '409': { description: Review or prerequisite conflict }
+  /projects/{projectId}/phases/{phaseId}/reopen:
+    post:
+      summary: Reopen an approved phase impacted by a context change
+      parameters: *phaseArtifactPath
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [expectedRevision, note]
+              properties:
+                expectedRevision: { type: integer, minimum: 1 }
+                note: { type: string, minLength: 1, maxLength: 2000 }
+      responses:
+        '200': { description: Updated workspace envelope }
+        '404': { $ref: '#/components/responses/ForbiddenOrNotFound' }
+        '409': { description: 'Prerequisite or revision conflict, or phase cannot be reopened' }
   /projects/{projectId}/context/snapshots:
     get:
-      summary: Planned immutable context snapshots (Prompt 22, not implemented)
+      summary: Planned project-wide snapshot list (use the phase detail route for stored snapshots)
       parameters:
         - name: projectId
           in: path

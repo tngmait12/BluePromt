@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { AppError } from '@/shared/errors/app-error';
+import { phaseExecutionInstruction } from '@/modules/context-workflow/domain/phase-prompt-template';
 import {
   getExecutionVariables,
   type ExecuteInput,
@@ -33,6 +34,7 @@ type PreparedExecution =
       provider: AIProviderSlug;
       modelId: string;
       userContent: string;
+      systemInstruction: string;
       maxOutputTokens: number;
       stream: boolean;
       quotaWarning: boolean;
@@ -65,7 +67,9 @@ function renderVersion(version: StoredPromptVersion, variables: ExecuteInput['va
     /\{\{\s*([a-zA-Z_][a-zA-Z0-9_]*)\s*\}\}/g,
     (_, name: string) => (Object.hasOwn(variables, name) ? (variables[name] ?? '') : ''),
   );
-  return version.systemPrompt ? version.systemPrompt + '\n\n' + rendered : rendered;
+  return version.systemPrompt && !version.phasePrompt
+    ? version.systemPrompt + '\n\n' + rendered
+    : rendered;
 }
 
 function abortable<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
@@ -130,9 +134,12 @@ export class ExecutionService {
     }
 
     const userContent = renderVersion(version, input.variables);
+    const instruction = version.phasePrompt
+      ? (version.systemPrompt ?? phaseExecutionInstruction)
+      : systemInstruction;
     const maxOutputTokens = Math.min(MAX_OUTPUT_TOKENS, capabilities.maxOutputTokens);
     const reserveTokens =
-      Buffer.byteLength(userContent + systemInstruction, 'utf8') + 1024 + maxOutputTokens;
+      Buffer.byteLength(userContent + instruction, 'utf8') + 1024 + maxOutputTokens;
     if (reserveTokens > Math.min(capabilities.maxContextTokens, model.maxContextTokens)) {
       throw new AppError({
         code: 'MODEL_CAPABILITY_MISMATCH',
@@ -159,6 +166,7 @@ export class ExecutionService {
       provider: input.provider,
       modelId: input.modelId,
       userContent,
+      systemInstruction: instruction,
       maxOutputTokens,
       stream: input.stream,
       quotaWarning: claim.quotaWarning,
@@ -213,7 +221,7 @@ export class ExecutionService {
         requestId: executionId,
         provider,
         modelId,
-        systemInstruction,
+        systemInstruction: prepared.systemInstruction,
         userContent: prepared.userContent,
         maxOutputTokens: prepared.maxOutputTokens,
         maxRetries: 0,

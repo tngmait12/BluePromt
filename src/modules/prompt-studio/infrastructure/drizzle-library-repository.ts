@@ -1,7 +1,14 @@
 import 'server-only';
 import { and, asc, desc, eq, ilike, inArray, isNotNull, isNull, or, sql } from 'drizzle-orm';
 import { getDb } from '@/infrastructure/db/client';
-import { prompts, promptTags, promptVersions, tags } from '@/infrastructure/db/schema';
+import {
+  phasePrompts,
+  projects,
+  prompts,
+  promptTags,
+  promptVersions,
+  tags,
+} from '@/infrastructure/db/schema';
 import { assertResourceOwnership } from '@/modules/identity/application/auth-guards';
 import { AppError } from '@/shared/errors/app-error';
 import type { LibraryQuery } from '../domain/lifecycle-schemas';
@@ -34,6 +41,12 @@ export interface PromptVersionItem {
 export interface PromptDetailWithVersions {
   prompt: LibraryPromptItem;
   versions: PromptVersionItem[];
+  phaseOrigin?: {
+    projectId: string;
+    phaseId: string;
+    promptVersionId: string;
+    projectArchived: boolean;
+  };
 }
 
 export class DrizzleLibraryRepository {
@@ -143,6 +156,17 @@ export class DrizzleLibraryRepository {
 
     assertResourceOwnership(actorUserId, prompt.userId);
 
+    const [phaseOrigin] = await db
+      .select({
+        projectId: phasePrompts.projectId,
+        phaseId: phasePrompts.phaseId,
+        promptVersionId: phasePrompts.promptVersionId,
+        projectArchived: sql<boolean>`${projects.status} = 'archived'`,
+      })
+      .from(phasePrompts)
+      .innerJoin(projects, eq(projects.id, phasePrompts.projectId))
+      .where(eq(phasePrompts.promptId, promptId));
+
     const versions = await db
       .select()
       .from(promptVersions)
@@ -156,6 +180,7 @@ export class DrizzleLibraryRepository {
       .where(and(eq(promptTags.promptId, prompt.id), eq(tags.userId, actorUserId)));
 
     return {
+      ...(phaseOrigin ? { phaseOrigin } : {}),
       prompt: {
         id: prompt.id,
         title: prompt.title,
@@ -204,6 +229,18 @@ export class DrizzleLibraryRepository {
       }
 
       assertResourceOwnership(actorUserId, prompt.userId);
+
+      const [phaseOrigin] = await tx
+        .select({ id: phasePrompts.id })
+        .from(phasePrompts)
+        .where(eq(phasePrompts.promptId, promptId));
+      if (phaseOrigin)
+        throw new AppError({
+          code: 'CONFLICT_STATE',
+          statusCode: 409,
+          message:
+            'Hãy tạo phiên bản phase prompt mới từ Roadmap hoặc chỉnh sửa bản nháp trong Studio.',
+        });
 
       const nextVersion = prompt.latestVersionNumber + 1;
       const derivedVars =
@@ -320,7 +357,12 @@ export class DrizzleLibraryRepository {
           const [existingTag] = await tx
             .select()
             .from(tags)
-            .where(and(eq(tags.userId, actorUserId), sql`lower(${tags.name}) = ${tagName.toLowerCase()}`))
+            .where(
+              and(
+                eq(tags.userId, actorUserId),
+                sql`lower(${tags.name}) = ${tagName.toLowerCase()}`,
+              ),
+            )
             .limit(1);
 
           let tagId = existingTag?.id;

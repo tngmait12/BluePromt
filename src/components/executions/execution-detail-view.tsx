@@ -105,6 +105,14 @@ export function ExecutionDetailView({ initialDetail }: { initialDetail: Executio
           >
             Mở phiên bản v{detail.versionNumber}
           </Link>
+          {detail.phaseContext && (
+            <Link
+              className="text-sm text-primary underline-offset-4 hover:underline"
+              href={`/projects/${detail.phaseContext.projectId}/roadmap/${detail.phaseContext.phaseId}#snapshot-${detail.phaseContext.contextSnapshotId}`}
+            >
+              Xem snapshot của lượt chạy
+            </Link>
+          )}
         </div>
       </header>
       <section className="space-y-3 rounded-lg border bg-card p-4">

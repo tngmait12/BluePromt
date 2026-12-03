@@ -217,6 +217,8 @@ export function RoadmapWorkspace({ initial }: { initial: WorkflowView }) {
                         phase={phase}
                         blockers={readiness.blockers}
                         canGeneratePrompt={!archived && readiness.canGeneratePrompt}
+                        contextStale={readiness.contextStale}
+                        phaseHref={`/projects/${view.project.id}/roadmap/${phase.id}`}
                         dependencies={view
                           .roadmap!.dependencies.filter((d) => d.phaseKey === key)
                           .map((d) => ({
@@ -329,6 +331,8 @@ function PhaseCard({
   phase,
   blockers,
   canGeneratePrompt,
+  contextStale,
+  phaseHref,
   dependencies,
   disabled,
   onSave,
@@ -336,6 +340,8 @@ function PhaseCard({
   phase: Phase;
   blockers: string[];
   canGeneratePrompt: boolean;
+  contextStale: boolean;
+  phaseHref: string;
   dependencies: { title: string; reason: string }[];
   disabled: boolean;
   onSave: (input: object) => void;
@@ -343,7 +349,10 @@ function PhaseCard({
   const [note, setNote] = useState('');
   const [target, setTarget] = useState<PhaseStatus | ''>('');
   const [outputs, setOutputs] = useState<Record<string, string>>({});
-  const allowed = transitions[phase.status];
+  const allowed: readonly PhaseStatus[] =
+    phase.status === 'Review'
+      ? []
+      : transitions[phase.status].filter((status) => status !== 'Review' && status !== 'Approved');
   const chosen = allowed.includes(target as PhaseStatus) ? target : '';
   const targetBlocked =
     ['Ready', 'Running', 'Review', 'Approved'].includes(chosen) && blockers.length > 0;
@@ -353,7 +362,10 @@ function PhaseCard({
         <h4 className="font-semibold">
           {String(phase.order).padStart(2, '0')} {phase.title}
         </h4>
-        <Badge variant={phase.status === 'Approved' ? 'default' : 'outline'}>{phase.status}</Badge>
+        <Badge variant={phase.status === 'Approved' ? 'default' : 'outline'}>
+          {phase.status === 'Ready' && blockers.length ? 'Blocked' : phase.status}
+        </Badge>
+        {contextStale && <Badge variant="outline">Cần xem lại</Badge>}
       </div>
       <p className="text-sm">{phase.objective}</p>
       <div className="text-sm">
@@ -382,12 +394,9 @@ function PhaseCard({
       ) : (
         <p className="text-sm text-muted-foreground">Đủ prerequisite và đầu vào hiện tại.</p>
       )}
-      <p className="text-xs text-muted-foreground">
-        Phase prompt:{' '}
-        {canGeneratePrompt
-          ? 'đủ điều kiện đầu vào để chuẩn bị prompt.'
-          : 'chưa đủ điều kiện tạo prompt.'}
-      </p>
+      <Button variant={canGeneratePrompt ? 'default' : 'outline'} asChild>
+        <Link href={phaseHref}>Mở phase prompt và duyệt</Link>
+      </Button>
       <details>
         <summary className="cursor-pointer text-sm font-medium">
           Đầu vào, deliverables và acceptance criteria
@@ -481,7 +490,7 @@ function PhaseCard({
             aria-describedby={blockers.length ? `blockers-${phase.id}` : undefined}
             onClick={() => onSave({ action: 'transition', status: chosen, note })}
           >
-            {chosen === 'Approved' ? 'Duyệt Approved' : 'Xác nhận trạng thái'}
+            Xác nhận trạng thái
           </Button>
         </div>
       )}

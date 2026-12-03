@@ -11,6 +11,10 @@ export function missingExecutionResource() {
 
 export function describeExecutionError(code: string): ExecutionError {
   const actions: Record<string, [string, boolean]> = {
+    PREREQUISITE_NOT_MET: [
+      'Đầu vào hoặc prerequisite của phase đã thay đổi. Hãy kiểm tra roadmap và tạo phase prompt mới.',
+      false,
+    ],
     PROVIDER_RATE_LIMIT: ['Provider đang giới hạn tốc độ. Hãy đợi hoặc chọn provider khác.', true],
     PROVIDER_QUOTA_EXCEEDED: [
       'Tài khoản provider đã hết quota. Hãy chọn provider khác hoặc liên hệ quản trị.',

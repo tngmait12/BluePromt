@@ -13,6 +13,7 @@ export interface StoredPromptVersion {
   content: string;
   systemPrompt: string | null;
   variablesSchema: unknown[];
+  phasePrompt?: boolean;
 }
 
 export interface ExecutionModelRow {

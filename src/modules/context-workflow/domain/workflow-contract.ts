@@ -85,6 +85,9 @@ export const generateRoadmapSchema = z.strictObject({
 export const editRoadmapSchema = graphSchema.extend({
   expectedRevision: z.number().int().positive(),
 });
+export const phaseOutputsSchema = z
+  .array(z.strictObject({ deliverableKey: key, content: z.string().trim().min(1).max(12000) }))
+  .max(30);
 export const phaseMutationSchema = z.discriminatedUnion('action', [
   z.strictObject({
     action: z.literal('transition'),
@@ -95,9 +98,7 @@ export const phaseMutationSchema = z.discriminatedUnion('action', [
   z.strictObject({
     action: z.literal('outputs'),
     expectedRevision: z.number().int().positive(),
-    outputs: z
-      .array(z.strictObject({ deliverableKey: key, content: z.string().trim().min(1).max(12000) }))
-      .max(30),
+    outputs: phaseOutputsSchema,
   }),
 ]);
 export type PhaseStatus = (typeof phaseStatuses)[number];
@@ -124,6 +125,7 @@ export type WorkflowSources = {
   brief: string;
   confirmedRequirementCount: number;
   clarificationBlocked: boolean;
+  impactedPhaseIds?: ReadonlySet<string>;
   documents: {
     id: string;
     docType: string;

@@ -1,6 +1,73 @@
 # PromptForge — Current Project State
 
-## Checkpoint mới nhất — Prompt 21 (2026-12-03, Asia/Saigon)
+## Checkpoint mới nhất — Prompt 22 (2026-12-03, Asia/Saigon)
+
+### Last Completed Prompt
+
+**Prompt 22 — Phase Prompt Generator, Context Snapshot & Approval Workflow. Acceptance Criteria: PASS**, theo unit, PostgreSQL integration và component tests bên dưới. Current Sprint: Sprint 6 — Workflow Generator & Context Manager. Next Prompt: **Prompt 23 — Durable Workflow Execution & Artifact Management**, chưa bắt đầu. Working tree trên `main`, baseline commit `fe451dd`. Chưa tạo commit mới.
+
+### Completed Features
+
+- Chi tiết phase trong Roadmap cho phép chọn requirements/decisions, cấu hình context budget, tạo prompt theo template 14 mục, mở prompt trong Prompt Studio dưới dạng bản nháp riêng, thực thi prompt đã lưu, gửi output và approve, request revision hoặc reject.
+- Snapshot chứa context được chọn với nguồn, version và digest. Các đầu vào chỉ được nạp khi phase khai báo. Tài liệu bắt buộc phải là approved head còn khớp digest. Assumptions và pending decisions được thể hiện riêng.
+- Output, approval, prompt và snapshot có version bất biến. Execution detail truy xuất snapshot. Context change đánh dấu phase liên quan và transitive dependents cần review; server chặn execute và approve khi nguồn đã thay đổi.
+
+### Implementation Details
+
+- Tiếp tục modular monolith hiện hữu. Module `context-workflow` tái sử dụng `WorkflowService`, `WorkflowRepository`, `DrizzleWorkspaceRepository`, input gate Prompt 21, `AIProviderPort`, execution quota, Prompt Studio và `buildIsolatedUserPayload`. Không thêm package.
+- Prompt template cố định v1.0.0 có 14 mục, dữ liệu không tin cậy được escape trong payload, system instruction giữ riêng. Budget mặc định 24,000, giới hạn 1,024–64,000. Ước lượng theo byte UTF-8 cùng phần dự phòng của execution. Không đạt budget trả 422.
+- API phase `GET`, `POST .../prompt`, `POST .../outputs`, `POST .../approve`, `POST .../reopen`. Các lệnh ghi khóa project và dùng `expectedRevision`. `approve` nhận `approved`, `changes_requested`, `rejected`.
+- Component `PhaseWorkspace` dùng Roadmap, hiển thị snapshot, output, execution và review history. Prompt phase trong Version Manager là chỉ đọc. Studio mở prompt nguồn thành bản nháp mới. Phase Prompt output không thể ghi đè qua giao diện Prompt Studio.
+- Impact analysis tính từ snapshot prompt gần nhất và lan truyền theo dependency DAG. Giữ tương thích với output Approved cũ của Prompt 21 qua legacy digest. Migration thêm composite FK theo project/phase, RLS owner-read, trigger provenance và immutability cho artifact records.
+
+### Modified Files
+
+- Database: `drizzle/0009_phase_context_and_approval.sql`, `drizzle/meta/0009_snapshot.json`, `drizzle/meta/_journal.json`, `src/infrastructure/db/schema/phase-context.ts`, `schema/index.ts`.
+- Context/workflow: `src/modules/context-workflow/domain/phase-context-contract.ts`, `phase-prompt-template.ts`, `workflow-contract.ts`, `workflow-repository.ts`, `workflow-rules.ts`, `src/modules/context-workflow/application/phase-context.ts`, `phase-artifact-service.ts`, `workflow-service.ts`, `src/modules/context-workflow/infrastructure/drizzle-phase-artifacts.ts`, `drizzle-workflow-repository.ts`.
+- UI/routes: `src/app/api/projects/[projectId]/phases/[phaseId]/route.ts`, `prompt/route.ts`, `outputs/route.ts`, `approve/route.ts`, `reopen/route.ts`, `src/app/projects/[projectId]/roadmap/[phaseId]/page.tsx`, `src/components/projects/phase-workspace.tsx`, `roadmap-workspace.tsx`, `src/app/studio/page.tsx`, `src/components/studio/prompt-studio-workspace.tsx`, `src/components/prompts/version-manager-view.tsx`, `src/components/executions/execution-detail-view.tsx`.
+- Execution/prompt/workspace: `src/modules/ai-execution/application/execution-service.ts`, `execution-errors.ts`, `domain/execution-store.ts`, `execution-contract.ts`, `infrastructure/drizzle-execution-repository.ts`, `src/modules/prompt-studio/infrastructure/drizzle-library-repository.ts`, `drizzle-prompt-repository.ts`, `src/modules/workspace/infrastructure/drizzle-workspace-repository.ts`.
+- Tests/docs: `src/modules/context-workflow/application/phase-context.test.ts`, `src/modules/context-workflow/infrastructure/workflow.integration.test.ts`, `src/components/projects/phase-workspace.test.tsx`, `docs/api/endpoint-contracts.md`, `docs/api/openapi.yaml`, `docs/implementation/sprint-6-context-and-approval.md`, handover này.
+
+### Database Changes and Migration Status
+
+Migration `0009_phase_context_and_approval` thêm `context_snapshots`, `phase_prompts`, `phase_output_versions`, `phase_approvals`, composite foreign keys, provenance/immutable triggers và owner RLS. Migration chain được thực thi trong PostgreSQL loopback 18.6 cô lập cho ba integration suites. `drizzle-kit generate --name phase_context_verify` trả `No schema changes, nothing to migrate`. Chưa áp dụng migration lên Supabase hoặc môi trường đích.
+
+### Test Results
+
+| Kiểm tra                                                     | Kết quả                                                                        |
+| ------------------------------------------------------------ | ------------------------------------------------------------------------------ |
+| `pnpm lint`                                                  | PASS                                                                           |
+| `pnpm typecheck`                                             | PASS                                                                           |
+| `pnpm test`                                                  | PASS, 120/120 test, 32 files. 27 PostgreSQL integration test trên ba DB cô lập |
+| `pnpm test:e2e`                                              | PASS, 3/3 Chromium smoke. Chưa phải authenticated phase browser flow           |
+| `pnpm build`                                                 | PASS, các route phase prompt mới được đóng gói                                 |
+| `pnpm exec drizzle-kit generate --name phase_context_verify` | PASS, không phát sinh migration mới                                            |
+| `git diff --check`                                           | PASS                                                                           |
+
+### Known Issues and Technical Debt
+
+- Build có cảnh báo convention `middleware` deprecated đã tồn tại từ baseline.
+- Authenticated phase journey chưa được bao phủ bởi Playwright. UI được kiểm thử bằng component test và các HTTP flow bằng PostgreSQL integration.
+- Token budget dùng ước lượng byte UTF-8 cộng safety allowance, không dùng tokenizer riêng theo model. Execution tiếp tục kiểm tra giới hạn model trước dispatch.
+- Không kiểm chứng live provider hay Supabase đích. Môi trường đích cần nhận migration `0009` trước khi dùng tính năng.
+- Prompt Studio draft từ phase lưu như prompt độc lập, không giữ quan hệ nguồn với phase. Output gửi duyệt vẫn phải tham chiếu phase prompt đã đóng băng.
+
+### Pending Tasks and Dependencies
+
+- Prompt 23 có thể dùng output versions, execution provenance, `phaseContext`, snapshot và approval hiện có. Durable workflow, retry/resume và workflow run persistence chưa thuộc Prompt 22.
+- Apply migration lên môi trường đích theo quy trình deploy của repository, rồi kiểm chứng authenticated workflow ở môi trường đó.
+- Dependency Prompt 19–21 đã có trong source và được kiểm tra qua ba migration-backed integration suites.
+
+### Git Checkpoint
+
+- Branch `main`, baseline HEAD `fe451dd` (`Development Roadmap, Phase Graph & Workflow Templates`), chưa commit Prompt 22. Working tree có 42 path thay đổi hoặc mới, thuộc các file nhóm kể trên. `git diff --check` sạch.
+- `.gitignore` loại `.env`, `.env*.local`; rà soát tên/chuỗi nhạy cảm trong phạm vi source thay đổi không tìm thấy credentials. Kết quả `draft-secret` trong unit test là fixture cố ý kiểm tra lọc dữ liệu.
+- Không thấy migration/schema trùng; journal và snapshot `0009` đi cùng migration SQL. Không phát hiện thay đổi ngoài phạm vi Prompt 22 trong diff đã kiểm tra.
+- Commit message đề xuất: `feat(workflow): add phase prompts, context snapshots, and approvals`. Chưa tạo commit.
+
+Đọc [báo cáo triển khai Prompt 22](../implementation/sprint-6-context-and-approval.md). Next Prompt là **Prompt 23 — Durable Workflow Execution & Artifact Management**, chưa bắt đầu.
+
+## Checkpoint lịch sử — Prompt 21 (2026-12-03, Asia/Saigon)
 
 Phần này là trạng thái working tree mới nhất; checkpoint Prompt 19 bên dưới được giữ làm lịch sử. HEAD vẫn là `f7fe20c`; không tạo commit mới. Các thay đổi Prompt 20 có sẵn trước phiên làm việc này được giữ lại.
 

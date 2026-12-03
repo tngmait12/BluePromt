@@ -21,6 +21,10 @@ import type { Roadmap, WorkflowActor } from '../domain/workflow-contract';
 import { workflowTemplateSchema } from '../domain/workflow-contract';
 import type { WorkflowRepository, WorkflowSession } from '../domain/workflow-repository';
 import { validateGraph } from '../domain/workflow-rules';
+import { phaseImpacts } from '../application/phase-context';
+import { readPhaseArtifacts } from './drizzle-phase-artifacts';
+
+type Transaction = Parameters<Parameters<Database['transaction']>[0]>[0];
 
 export class DrizzleWorkflowRepository implements WorkflowRepository {
   constructor(private readonly db: Database = getDb()) {}
@@ -29,8 +33,9 @@ export class DrizzleWorkflowRepository implements WorkflowRepository {
     actor: WorkflowActor,
     write: boolean,
     operation: (session: WorkflowSession) => Promise<T>,
+    transaction?: Transaction,
   ): Promise<T> {
-    return this.db.transaction(async (tx) => {
+    const run = async (tx: Transaction) => {
       const project = await ownedProject(
         tx,
         actor.actorId,
@@ -101,8 +106,13 @@ export class DrizzleWorkflowRepository implements WorkflowRepository {
           ),
         )
         .where(eq(projectDocuments.projectId, actor.projectId));
+      const artifacts = await readPhaseArtifacts(tx, actor, write);
       const session: WorkflowSession = {
         project: loaded.context.project,
+        context: loaded.context,
+        decisionVersions: loaded.decisionVersions,
+        artifacts,
+        impacts: new Map(),
         roadmap,
         templates,
         sources: {
@@ -195,9 +205,22 @@ export class DrizzleWorkflowRepository implements WorkflowRepository {
             .returning();
           session.events.unshift({ ...saved!, createdAt: saved!.createdAt.toISOString() });
           session.roadmap = next;
+          updateImpacts();
         },
       };
+      function updateImpacts() {
+        session.impacts = session.roadmap
+          ? phaseImpacts(
+              session.roadmap,
+              { ...session, outputs: artifacts.outputs },
+              artifacts.prompts,
+            )
+          : new Map();
+        session.sources.impactedPhaseIds = new Set(session.impacts.keys());
+      }
+      updateImpacts();
       return operation(session);
-    });
+    };
+    return transaction ? run(transaction) : this.db.transaction(run);
   }
 }

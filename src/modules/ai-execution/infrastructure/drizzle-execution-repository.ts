@@ -6,6 +6,7 @@ import {
   aiModels,
   aiProviders,
   executionEvents,
+  phasePrompts,
   promptExecutions,
   promptVersions,
   prompts,
@@ -14,6 +15,8 @@ import {
   usageRecords,
 } from '@/infrastructure/db/schema';
 import { AppError } from '@/shared/errors/app-error';
+import { assertPhaseDispatch } from '@/modules/context-workflow/application/phase-artifact-service';
+import { DrizzleWorkflowRepository } from '@/modules/context-workflow/infrastructure/drizzle-workflow-repository';
 import { describeExecutionError, missingExecutionResource } from '../application/execution-errors';
 import {
   checkExecutionQuota,
@@ -59,6 +62,10 @@ const summaryFields = {
       and u.operation_type = 'prompt_execution'
     order by u.created_at desc, u.id desc limit 1
   )`,
+  phasePromptId: phasePrompts.id,
+  projectId: phasePrompts.projectId,
+  phaseId: phasePrompts.phaseId,
+  contextSnapshotId: phasePrompts.contextSnapshotId,
 };
 
 function selectExecutions(db: Database, includeOutput = false) {
@@ -72,6 +79,7 @@ function selectExecutions(db: Database, includeOutput = false) {
     })
     .from(promptExecutions)
     .innerJoin(promptVersions, eq(promptVersions.id, promptExecutions.promptVersionId))
+    .leftJoin(phasePrompts, eq(phasePrompts.promptVersionId, promptVersions.id))
     .innerJoin(prompts, eq(prompts.id, promptVersions.promptId))
     .innerJoin(aiModels, eq(aiModels.id, promptExecutions.aiModelId))
     .innerJoin(aiProviders, eq(aiProviders.id, aiModels.providerId));
@@ -96,6 +104,16 @@ function summarize(row: SummaryRow): ExecutionSummary {
     cancelRequested: row.cancelRequestedAt !== null,
     error: row.errorCode ? describeExecutionError(row.errorCode) : null,
     usage: row.usage,
+    ...(row.phasePromptId && row.projectId && row.phaseId && row.contextSnapshotId
+      ? {
+          phaseContext: {
+            phasePromptId: row.phasePromptId,
+            projectId: row.projectId,
+            phaseId: row.phaseId,
+            contextSnapshotId: row.contextSnapshotId,
+          },
+        }
+      : {}),
   };
 }
 
@@ -188,9 +206,11 @@ export class DrizzleExecutionRepository implements ExecutionStore {
         content: promptVersions.content,
         systemPrompt: promptVersions.systemPrompt,
         variablesSchema: promptVersions.variablesSchema,
+        phasePrompt: sql<boolean>`${phasePrompts.id} is not null`,
       })
       .from(promptVersions)
       .innerJoin(prompts, eq(prompts.id, promptVersions.promptId))
+      .leftJoin(phasePrompts, eq(phasePrompts.promptVersionId, promptVersions.id))
       .where(
         and(
           eq(prompts.userId, ownerId),
@@ -260,6 +280,14 @@ export class DrizzleExecutionRepository implements ExecutionStore {
   async claim(input: ExecutionStart) {
     await this.expire(input.ownerId);
     return this.db.transaction(async (tx) => {
+      const existing = await readDuplicate(
+        tx,
+        input.ownerId,
+        input.idempotencyKey,
+        input.fingerprint,
+      );
+      if (existing) return { executionId: existing, created: false, quotaWarning: false };
+      await this.assertPhaseExecution(tx, input.ownerId, input.versionId);
       await tx.insert(usageQuotas).values({ userId: input.ownerId }).onConflictDoNothing();
       const [limits] = await tx
         .select()
@@ -301,6 +329,40 @@ export class DrizzleExecutionRepository implements ExecutionStore {
 
   async start(ownerId: string, executionId: string) {
     return this.db.transaction(async (tx) => {
+      const [execution] = await tx
+        .select({ versionId: promptExecutions.promptVersionId })
+        .from(promptExecutions)
+        .where(and(ownedExecution(ownerId, executionId), eq(promptExecutions.status, 'pending')));
+      if (!execution) return false;
+      try {
+        await this.assertPhaseExecution(tx, ownerId, execution.versionId);
+      } catch (error) {
+        if (!(error instanceof AppError) || ![404, 409].includes(error.statusCode)) throw error;
+        const failed = await tx
+          .update(promptExecutions)
+          .set({
+            status: 'failed',
+            errorCode: 'PREREQUISITE_NOT_MET',
+            quotaTokens: 0,
+            completedAt: new Date(),
+            leaseExpiresAt: null,
+          })
+          .where(
+            and(
+              ownedExecution(ownerId, executionId),
+              eq(promptExecutions.status, 'pending'),
+              isNull(promptExecutions.cancelRequestedAt),
+            ),
+          )
+          .returning({ id: promptExecutions.id });
+        if (failed.length)
+          await tx.insert(executionEvents).values({
+            executionId,
+            eventType: 'execution_failed',
+            payload: { errorCode: 'PREREQUISITE_NOT_MET' },
+          });
+        return false;
+      }
       const started = await tx
         .update(promptExecutions)
         .set({
@@ -320,6 +382,36 @@ export class DrizzleExecutionRepository implements ExecutionStore {
       await tx.insert(executionEvents).values({ executionId, eventType: 'execution_started' });
       return true;
     });
+  }
+
+  private async assertPhaseExecution(
+    tx: Parameters<Parameters<Database['transaction']>[0]>[0],
+    actorId: string,
+    versionId: string,
+  ) {
+    const [binding] = await tx
+      .select({
+        id: phasePrompts.id,
+        phaseId: phasePrompts.phaseId,
+        projectId: phasePrompts.projectId,
+        versionId: phasePrompts.promptVersionId,
+      })
+      .from(promptVersions)
+      .innerJoin(phasePrompts, eq(phasePrompts.promptId, promptVersions.promptId))
+      .where(eq(promptVersions.id, versionId));
+    if (!binding) return;
+    if (binding.versionId !== versionId)
+      throw new AppError({
+        code: 'CONFLICT_STATE',
+        statusCode: 409,
+        message: 'Phiên bản này không gắn với snapshot của phase. Hãy mở prompt đã tạo từ roadmap.',
+      });
+    await new DrizzleWorkflowRepository(this.db).withProject(
+      { actorId, projectId: binding.projectId },
+      false,
+      async (session) => assertPhaseDispatch(session, binding.phaseId, binding.id),
+      tx,
+    );
   }
 
   async checkpoint(ownerId: string, executionId: string, output?: string) {
