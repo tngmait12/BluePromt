@@ -58,6 +58,7 @@
 - **Consequences**:
   - *Tích cực*: MVP tinh gọn, ít moving parts, dễ debug.
   - *Tiêu cực / Rủi ro*: Nếu một tác vụ sinh PRD lớn ở V1.0 gần chạm timeout serverless, cần giới hạn độ dài input hoặc nâng timeout route.
+- **Triển khai Prompt 23 (V1.1)**: Dùng Inngest để đánh thức worker theo lịch khi bật tính năng. PostgreSQL giữ checkpoint, retry và approval. Đối chiếu SDK/deployment và trade-offs tại [báo cáo Sprint 6](../implementation/sprint-6-durable-workflows.md).
 
 ---
 

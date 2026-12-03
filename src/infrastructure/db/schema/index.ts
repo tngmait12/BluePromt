@@ -6,3 +6,4 @@ export * from './workspace';
 export * from './quotas';
 export * from './context-workflow';
 export * from './phase-context';
+export * from './durable-workflows';

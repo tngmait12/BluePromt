@@ -15,6 +15,7 @@ import type { PhaseOutputVersion, PhasePrompt } from '../domain/phase-context-co
 import { phaseExecutionInstruction } from '../domain/phase-prompt-template';
 import type { WorkflowActor } from '../domain/workflow-contract';
 import type { PhaseArtifacts } from '../domain/workflow-repository';
+import { attachSubmission, checkpointApproval } from './drizzle-durable-state';
 
 type Transaction = Parameters<Parameters<Database['transaction']>[0]>[0];
 
@@ -188,6 +189,7 @@ export async function readPhaseArtifacts(
         .insert(phaseOutputVersions)
         .values({ projectId: actor.projectId, ...input })
         .returning();
+      await attachSubmission(tx, output!);
       const result = toOutput({ output: output!, approval: null });
       outputHeads.set(input.phaseId, result);
       return result;
@@ -198,6 +200,7 @@ export async function readPhaseArtifacts(
         .insert(phaseApprovals)
         .values({ projectId: actor.projectId, phaseId, actorId: actor.actorId, ...input })
         .returning();
+      await checkpointApproval(tx, actor.projectId, phaseId, input);
       const current = outputHeads.get(phaseId)!;
       outputHeads.set(phaseId, {
         ...current,

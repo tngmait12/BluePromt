@@ -1,6 +1,26 @@
 # PromptForge — Current Project State
 
-## Checkpoint mới nhất — Prompt 22 (2026-12-03, Asia/Saigon)
+## Checkpoint mới nhất — Prompt 23 (2026-12-03, Asia/Saigon)
+
+- **Sprint 6 — Durable Workflow Execution & Artifact Management** đã triển khai trên `main` từ baseline `5474388` (Prompt 22). Code Prompt 19–22 đã có trong repository. Bản bàn giao cũ ghi mốc trước khi commit Prompt 22.
+- Roadmap phase có workflow nền từ phase prompt đã đóng băng, dùng AI execution/quota hiện hữu, tạo bản nháp Markdown và đợi chủ project gửi duyệt. Run lưu trạng thái, checkpoint từng step, lease, retry có giới hạn, timeout, cancel và resume. Approval của output ghi cùng transaction với checkpoint. Phase sau dùng các prerequisite Approved của DAG.
+- Inngest SDK 4.27.0 đánh thức worker mỗi phút qua `/api/inngest` khi bật cờ V1.1. PostgreSQL là nguồn trạng thái. Migration `0010_durable_workflows` bổ sung run, step, trace và ràng buộc artifact. Lịch sử phase giữ nguyên các output version cũ và bổ sung metadata artifact.
+- Endpoint owner-scoped `GET/POST /api/projects/{projectId}/phases/{phaseId}/runs` dùng envelope Workspace. Các lệnh start, cancel và resume có từ Phase Workspace. Artifact đã duyệt là version bất biến. Bản nháp trỏ đến Execution Detail.
+- Migration chain được kiểm tra trên PostgreSQL loopback cô lập. Việc áp dụng migration lên Supabase đích, sync Inngest Cloud và kiểm chứng browser với Supabase thật thuộc bước release đích. Workflow mặc định tắt cho đến khi cấu hình scheduler. Bước kế tiếp trong prompt pack là Prompt 24 — Full Test Strategy, Evaluation Dataset & Regression Suite.
+
+| Kiểm tra | Kết quả |
+| --- | --- |
+| `pnpm lint`, `pnpm typecheck`, `pnpm build` | PASS. Build còn cảnh báo convention middleware từ baseline. |
+| `pnpm test` | 130/130 PASS trên 33 files, gồm 34 test tích hợp PostgreSQL. Bộ kiểm tra SDK route và Phase Workspace được chạy lại sau thay đổi yêu cầu chữ ký sync, 5/5 PASS. |
+| `pnpm test:e2e` | 3/3 Chromium smoke PASS. Luồng phase authenticated được bao phủ qua HTTP/PostgreSQL và component tests. |
+| `pnpm exec drizzle-kit generate --name durable_workflow_verify` | Schema và snapshot khớp. Drizzle không phát sinh migration mới. |
+| `pnpm install --frozen-lockfile --lockfile-only --ignore-scripts`, `git diff --check` | PASS. |
+
+SDK introspection và kiểm tra chữ ký tại route đã qua. Phiên này chưa xác minh cron đầu cuối với Dev Server riêng hoặc provider thật. Công cụ chặn thao tác khởi động app với cấu hình Inngest Dev.
+
+Xem [báo cáo Prompt 23](../implementation/sprint-6-durable-workflows.md) và [hợp đồng API](../api/endpoint-contracts.md#triển-khai-prompt-23-2026-12-03).
+
+## Checkpoint lịch sử — Prompt 22 (2026-12-03, Asia/Saigon)
 
 ### Last Completed Prompt
 

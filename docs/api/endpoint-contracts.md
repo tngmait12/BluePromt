@@ -237,6 +237,15 @@ Status: `Draft`, `Ready`, `Running`, `Review`, `Approved`, `Blocked`, `Failed`, 
 
 Execution gắn phase trả `phaseContext` gồm `projectId`, `phaseId`, `phasePromptId`, `contextSnapshotId` cùng `promptVersionId` hiện có. Xem [báo cáo triển khai](../implementation/sprint-6-context-and-approval.md) để biết rule chọn nguồn, versioning và mã lỗi.
 
+### Triển khai Prompt 23 (2026-12-03)
+
+| Method dưới `/api/projects/{projectId}/phases/{phaseId}` | Input và kết quả |
+| --- | --- |
+| GET `/runs` | 200 với `{ enabled, runs }` trong envelope Workspace. Mỗi lượt gồm trạng thái, step, generation, thời hạn, trace đã lọc và tham chiếu bản nháp khi có. |
+| POST `/runs` | 202 với `{ id }`. `start` cần `Idempotency-Key` và `{ action, expectedRevision, phasePromptId, provider, modelId }`. `resume` và `cancel` cần `{ action, runId, generation }`. |
+
+Lệnh kiểm tra session, owner, phase thuộc project và trạng thái lưu trữ. Request sai trả 400, không có session trả 401, vượt scope trả 404 và xung đột trạng thái, generation hoặc idempotency trả 409. Khi runner chưa được kích hoạt, start/resume trả 503. `/outputs` của lượt đang chờ duyệt phải tham chiếu execution đã tạo bản nháp của lượt đó. `/approve` ghi review và hoàn tất wait checkpoint trong cùng transaction. Chi tiết trạng thái và vận hành trong [báo cáo Prompt 23](../implementation/sprint-6-durable-workflows.md).
+
 ### 6.1 `GET /api/workflow-templates`
 
 - **Auth & AuthZ**: Authenticated User (catalog read-only `is_active = true`).

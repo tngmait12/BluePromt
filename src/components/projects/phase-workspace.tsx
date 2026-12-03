@@ -5,12 +5,14 @@ import { useState } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import type { PhaseDetail } from '@/modules/context-workflow/application/workflow-service';
+import type { PhaseRuns } from '@/modules/context-workflow/domain/durable-workflow';
 import {
   defaultContextBudget,
   maximumContextBudget,
 } from '@/modules/context-workflow/domain/phase-context-contract';
 import { workspaceRequest, WorkspaceRequestError } from './project-client';
 import { fieldClass } from './project-brief-form';
+import { activeWorkflowRun, PhaseWorkflowRuns } from './phase-workflow-runs';
 
 const reviewLabels = {
   approved: 'Đã duyệt',
@@ -23,8 +25,15 @@ const reviewActions = {
   rejected: 'Từ chối',
 };
 
-export function PhaseWorkspace({ initial }: { initial: PhaseDetail }) {
+export function PhaseWorkspace({
+  initial,
+  initialRuns,
+}: {
+  initial: PhaseDetail;
+  initialRuns?: PhaseRuns;
+}) {
   const [detail, setDetail] = useState(initial);
+  const [runs, setRuns] = useState(initialRuns);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [note, setNote] = useState('');
@@ -63,6 +72,14 @@ export function PhaseWorkspace({ initial }: { initial: PhaseDetail }) {
     (execution) =>
       execution.phasePromptId === currentPrompt?.id && execution.status === 'succeeded',
   );
+  const activeRun = activeWorkflowRun(runs);
+  const activeDraft =
+    activeRun?.status === 'awaiting_approval' && activeRun.phasePromptId === currentPrompt?.id
+      ? activeRun.artifact
+      : null;
+  const sourceExecutionId =
+    activeDraft?.sourceExecutionId ??
+    (currentExecutions.some((execution) => execution.id === executionId) ? executionId : undefined);
   const outputs = phase.deliverables.map((item) => ({
     deliverableKey: item.key,
     content:
@@ -78,6 +95,8 @@ export function PhaseWorkspace({ initial }: { initial: PhaseDetail }) {
       if (body)
         await workspaceRequest(base + path, method, { ...body, expectedRevision: detail.revision });
       setDetail(await workspaceRequest<PhaseDetail>(base, 'GET'));
+      if (initialRuns && (!body || path === '/approve' || path === '/outputs'))
+        setRuns(await workspaceRequest<PhaseRuns>(base + '/runs', 'GET'));
       if (body) setNote('');
     } catch (cause) {
       const issues =
@@ -220,6 +239,19 @@ export function PhaseWorkspace({ initial }: { initial: PhaseDetail }) {
         )}
       </section>
 
+      {runs && (
+        <PhaseWorkflowRuns
+          endpoint={base + '/runs'}
+          state={runs}
+          setState={setRuns}
+          phasePromptId={currentPrompt?.id}
+          revision={detail.revision}
+          canStart={!!canSubmit}
+          canReview={!!canReview}
+          archived={archived}
+        />
+      )}
+
       {!archived && (
         <section className="space-y-3 rounded-lg border p-4" aria-label="Duyệt output">
           <h3 className="font-semibold">Gửi và duyệt output</h3>
@@ -244,22 +276,28 @@ export function PhaseWorkspace({ initial }: { initial: PhaseDetail }) {
               ))}
               <label className="block text-sm">
                 Nguồn output
-                <select
-                  className={`${fieldClass} mt-1`}
-                  value={executionId}
-                  disabled={busy}
-                  onChange={(event) => setExecutionId(event.target.value)}
-                >
-                  <option value="">Kết quả nhập thủ công</option>
-                  {currentExecutions.map((execution) => (
-                    <option value={execution.id} key={execution.id}>
-                      {execution.createdAt} · {execution.id}
-                    </option>
-                  ))}
-                </select>
+                {activeDraft ? (
+                  <span className="mt-1 block">
+                    Bản nháp Markdown v{activeDraft.version} từ workflow
+                  </span>
+                ) : (
+                  <select
+                    className={`${fieldClass} mt-1`}
+                    value={executionId}
+                    disabled={busy}
+                    onChange={(event) => setExecutionId(event.target.value)}
+                  >
+                    <option value="">Kết quả nhập thủ công</option>
+                    {currentExecutions.map((execution) => (
+                      <option value={execution.id} key={execution.id}>
+                        {execution.createdAt} · {execution.id}
+                      </option>
+                    ))}
+                  </select>
+                )}
               </label>
-              {currentExecutions.some((execution) => execution.id === executionId) && (
-                <Link href={`/executions/${executionId}`} className="text-sm underline">
+              {sourceExecutionId && !activeDraft && (
+                <Link href={`/executions/${sourceExecutionId}`} className="text-sm underline">
                   Xem kết quả execution đã chọn
                 </Link>
               )}
@@ -296,15 +334,18 @@ export function PhaseWorkspace({ initial }: { initial: PhaseDetail }) {
             )}
             {canSubmit && (
               <Button
-                disabled={busy || !note.trim() || outputs.some((item) => !item.content.trim())}
+                disabled={
+                  busy ||
+                  (!!activeRun && !activeDraft) ||
+                  !note.trim() ||
+                  outputs.some((item) => !item.content.trim())
+                }
                 onClick={() =>
                   void update('/outputs', {
                     phasePromptId: currentPrompt.id,
                     outputs,
                     note,
-                    executionId: currentExecutions.some((execution) => execution.id === executionId)
-                      ? executionId
-                      : undefined,
+                    executionId: sourceExecutionId,
                   })
                 }
               >

@@ -71,6 +71,13 @@
       "when": 1796282942249,
       "tag": "0009_phase_context_and_approval",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1796285207335,
+      "tag": "0010_durable_workflows",
+      "breakpoints": true
     }
   ]
 }

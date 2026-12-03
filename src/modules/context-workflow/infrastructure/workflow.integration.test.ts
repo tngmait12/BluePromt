@@ -3,7 +3,7 @@ import { resolve } from 'node:path';
 import { drizzle } from 'drizzle-orm/postgres-js';
 import { migrate } from 'drizzle-orm/postgres-js/migrator';
 import postgres from 'postgres';
-import { beforeAll, beforeEach, afterAll, describe, expect, it, vi } from 'vitest';
+import { beforeAll, beforeEach, afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import * as schema from '@/infrastructure/db/schema';
 import { GET, POST, PATCH } from '@/app/api/projects/[projectId]/roadmap/route';
 import { POST as createTemplate } from '@/app/api/projects/[projectId]/workflow-templates/route';
@@ -16,12 +16,24 @@ import { POST as generatePrompt } from '@/app/api/projects/[projectId]/phases/[p
 import { POST as submitOutput } from '@/app/api/projects/[projectId]/phases/[phaseId]/outputs/route';
 import { POST as reviewOutput } from '@/app/api/projects/[projectId]/phases/[phaseId]/approve/route';
 import { POST as reopenPhase } from '@/app/api/projects/[projectId]/phases/[phaseId]/reopen/route';
+import {
+  GET as getRuns,
+  POST as commandRun,
+} from '@/app/api/projects/[projectId]/phases/[phaseId]/runs/route';
 import { ExecutionService } from '@/modules/ai-execution/application/execution-service';
 import { DrizzleExecutionRepository } from '@/modules/ai-execution/infrastructure/drizzle-execution-repository';
 import { MockAIProviderAdapter } from '@/modules/ai-execution/infrastructure/mock-provider-adapter';
 import { AppError } from '@/shared/errors/app-error';
 import type { PhaseDetail, WorkflowView } from '../application/workflow-service';
 import type { PhaseOutputVersion, PhasePrompt } from '../domain/phase-context-contract';
+import { DurableWorkflowRunner } from '../application/durable-workflow-runner';
+import {
+  approvalTimeoutMs,
+  stepLeaseMs,
+  workTimeoutMs,
+  type PhaseRuns,
+} from '../domain/durable-workflow';
+import { DrizzleDurableWorkflow } from './drizzle-durable-workflow';
 import { phaseExecutionInstruction } from '../domain/phase-prompt-template';
 import { testTemplate } from '../testing/workflow-fixtures';
 import { defaultTemplateId, defaultWorkflowTemplate } from './workflow-catalog';
@@ -147,6 +159,45 @@ async function review(
   );
 }
 
+const workflowModel = { provider: 'openai', modelId: 'gpt-4o' } as const;
+
+async function runningPhase() {
+  const view = await research();
+  const projectId = view.project.id;
+  const phaseId = view.roadmap!.phases[0]!.id;
+  await transitionPhase(projectId, phaseId, 'Ready');
+  const prompt = await buildPrompt(projectId, phaseId);
+  await transitionPhase(projectId, phaseId, 'Running');
+  return { projectId, phaseId, prompt, scope: { projectId, actorId: owner } };
+}
+
+function worker(adapter = new MockAIProviderAdapter(), clock?: () => Date) {
+  const workflows = new DrizzleDurableWorkflow(db, clock);
+  const store = new DrizzleExecutionRepository(db);
+  const execution = new ExecutionService(store, adapter, () => true);
+  const runner = new DurableWorkflowRunner(workflows, { service: execution, store });
+  return {
+    workflows,
+    store,
+    execution,
+    tick: (id: string) => runner.tick(id, new AbortController().signal),
+  };
+}
+
+function startWorkflow(
+  workflows: DrizzleDurableWorkflow,
+  fixture: Awaited<ReturnType<typeof runningPhase>>,
+) {
+  const { projectId, phaseId, prompt, scope } = fixture;
+  return phaseRevision(projectId, phaseId).then((expectedRevision) =>
+    workflows.start(scope, phaseId, randomUUID(), {
+      ...workflowModel,
+      phasePromptId: prompt.id,
+      expectedRevision,
+    }),
+  );
+}
+
 describe.skipIf(!url)('workflow HTTP, persistence, migration and ownership', () => {
   beforeAll(async () => {
     const target = new URL(url!);
@@ -180,8 +231,339 @@ describe.skipIf(!url)('workflow HTTP, persistence, migration and ownership', () 
   beforeEach(() => {
     actor = owner;
   });
+  afterEach(() => vi.unstubAllEnvs());
   afterAll(async () => {
     await pool?.end();
+  });
+
+  it('deduplicates run creation and dispatch, then checkpoints the owner approval and artifact', async () => {
+    vi.stubEnv('PROMPTFORGE_DURABLE_WORKFLOWS', 'true');
+    vi.stubEnv('INNGEST_DEV', '1');
+    vi.stubEnv('VERCEL_ENV', '');
+    const { projectId, phaseId, prompt, scope } = await runningPhase();
+    const adapter = new MockAIProviderAdapter({ textChunks: ['# Draft private content'] });
+    const generate = vi.spyOn(adapter, 'generateText');
+    const { workflows, tick } = worker(adapter);
+    const key = randomUUID();
+    const input = {
+      action: 'start',
+      ...workflowModel,
+      phasePromptId: prompt.id,
+      expectedRevision: await phaseRevision(projectId, phaseId),
+    };
+    function command(body: object = input, idem = key) {
+      return commandRun(
+        new Request('http://localhost/runs', {
+          method: 'POST',
+          headers: { 'Idempotency-Key': idem },
+          body: JSON.stringify(body),
+        }),
+        ctx(projectId, phaseId),
+      );
+    }
+    const [first, duplicate] = await Promise.all([
+      command().then((response) => data<{ id: string }>(response, 202)),
+      command().then((response) => data<{ id: string }>(response, 202)),
+    ]);
+    expect(duplicate).toEqual(first);
+    await data(await command({ ...input, modelId: 'different' }), 409);
+    await data(await command(input, randomUUID()), 409);
+    expect(await workflows.due(8)).toContain(first.id);
+    await tick(first.id);
+    await Promise.all([tick(first.id), tick(first.id)]);
+    expect(generate).toHaveBeenCalledTimes(1);
+    await tick(first.id);
+    await tick(first.id);
+
+    const readRuns = () => getRuns(request(), ctx(projectId, phaseId));
+    const { steps, artifact, trace, status } = (await data<PhaseRuns>(await readRuns())).runs[0]!;
+    expect(status).toBe('awaiting_approval');
+    expect(steps.map((step) => step.status)).toEqual([
+      'succeeded',
+      'succeeded',
+      'succeeded',
+      'waiting',
+    ]);
+    expect(artifact).toMatchObject({
+      projectId,
+      phaseId,
+      ownerId: owner,
+      version: 1,
+      type: 'execution_markdown',
+      reviewStatus: 'draft',
+    });
+    expect(JSON.stringify(trace)).not.toContain('Draft private content');
+    expect(await workflows.due(8)).not.toContain(first.id);
+    expect(await phaseRevision(projectId, phaseId)).toBe(input.expectedRevision);
+
+    actor = outsider;
+    await data(await readRuns(), 404);
+    await data(await command(), 404);
+    actor = owner;
+    const foreign = await project();
+    await data(await getRuns(request(), ctx(foreign, phaseId)), 404);
+    await pool.begin(async (tx) => {
+      await tx`set local role authenticated`;
+      await tx`select set_config('request.jwt.claim.sub', ${outsider}, true)`;
+      expect(await tx`select id from workflow_runs where id = ${first.id}`).toHaveLength(0);
+      expect(await tx`select event from workflow_trace where run_id = ${first.id}`).toHaveLength(0);
+      await tx`select set_config('request.jwt.claim.sub', ${owner}, true)`;
+      expect(await tx`select id from workflow_runs where id = ${first.id}`).toHaveLength(1);
+      expect(
+        await tx`select event from workflow_trace where run_id = ${first.id}`,
+      ).not.toHaveLength(0);
+    });
+    await expect(
+      pool`update workflow_steps set status = 'pending' where run_id = ${first.id} and step_key = 'validate_prompt'`,
+    ).rejects.toThrow();
+    await expect(pool`delete from workflow_trace where run_id = ${first.id}`).rejects.toThrow();
+    await submit(projectId, phaseId, prompt, undefined, 409);
+    const submitted = await submit(projectId, phaseId, prompt, artifact!.sourceExecutionId);
+    const phase = await data<PhaseDetail>(await getPhase(request(), ctx(projectId, phaseId)));
+    expect(phase.outputs[0]!.artifact).toMatchObject({
+      ownerId: owner,
+      projectId,
+      phaseId,
+      mediaType: 'text/markdown',
+      sourceExecutionId: artifact!.sourceExecutionId,
+      reviewStatus: 'pending_review',
+    });
+    await review(projectId, phaseId, submitted.id, 'approved');
+    const [approved] = await workflows.list(scope, phaseId);
+    expect(approved).toMatchObject({
+      status: 'succeeded',
+      steps: [
+        { status: 'succeeded' },
+        { status: 'succeeded' },
+        { status: 'succeeded' },
+        { status: 'succeeded' },
+      ],
+    });
+    expect(approved!.trace.map((event) => event.event)).toEqual(
+      expect.arrayContaining(['submitted', 'approved']),
+    );
+    await expect(
+      pool`update phase_output_versions set deliverables = '[]' where id = ${submitted.id}`,
+    ).rejects.toThrow();
+  });
+
+  it('uses exponential retry, exhausts the budget, and resumes only the failed step with a redacted trace', async () => {
+    const fixture = await runningPhase();
+    let now = new Date();
+    const clock = () => now;
+    const adapter = new MockAIProviderAdapter();
+    const generate = vi.spyOn(adapter, 'generateText');
+    const temporary = new AppError({
+      code: 'PROVIDER_RATE_LIMIT',
+      retryable: true,
+      statusCode: 429,
+      message: 'fixture raw credentials sk-never-trace and user input',
+    });
+    for (let attempt = 0; attempt < 3; attempt++) generate.mockRejectedValueOnce(temporary);
+    const { workflows, tick } = worker(adapter, clock);
+    const { id } = await startWorkflow(workflows, fixture);
+    const { scope, phaseId } = fixture;
+    const readRun = async () => (await workflows.list(scope, phaseId))[0]!;
+    await tick(id);
+    const validationCheckpoint = (await readRun()).steps[0]!.completedAt;
+    for (const delay of [60_000, 120_000]) {
+      await tick(id);
+      const run = await readRun();
+      expect(run.status).toBe('retry_wait');
+      expect(Date.parse(run.nextAttemptAt!) - now.getTime()).toBe(delay);
+      expect(await tick(id)).toBe(false);
+      now = new Date(now.getTime() + delay);
+    }
+    await tick(id);
+    const failed = await readRun();
+    expect(failed).toMatchObject({ status: 'failed', errorCode: 'PROVIDER_RATE_LIMIT' });
+    expect(failed.steps[1]).toMatchObject({ status: 'failed', attempts: 3 });
+    expect(JSON.stringify(failed.trace)).not.toContain('sk-never-trace');
+    expect(generate).toHaveBeenCalledTimes(3);
+    const command = { action: 'resume', runId: id, generation: failed.generation } as const;
+    await workflows.command(scope, phaseId, command);
+    await workflows.command(scope, phaseId, command);
+    await tick(id);
+    await tick(id);
+    const resumed = await readRun();
+    expect(resumed).toMatchObject({ status: 'awaiting_approval', generation: 2 });
+    expect(resumed.steps[0]!.completedAt).toBe(validationCheckpoint);
+    expect(
+      resumed.trace.filter(
+        (event) => event.event === 'checkpoint' && event.step === 'validate_prompt',
+      ),
+    ).toHaveLength(1);
+    expect(generate).toHaveBeenCalledTimes(4);
+  });
+
+  it('recovers a committed execution after a worker crash without redispatching the provider', async () => {
+    const fixture = await runningPhase();
+    let now = new Date();
+    const adapter = new MockAIProviderAdapter();
+    const generate = vi.spyOn(adapter, 'generateText');
+    const { workflows, execution, tick } = worker(adapter, () => now);
+    const { id } = await startWorkflow(workflows, fixture);
+    await tick(id);
+    const claim = (await workflows.claim(id))!;
+    const prepared = await execution.prepare(owner, fixture.prompt.promptId, `workflow:${id}:1:1`, {
+      ...workflowModel,
+      versionNumber: 1,
+      stream: false,
+      variables: {},
+    });
+    expect(prepared.created).toBe(true);
+    expect(await workflows.bindExecution(claim, prepared.executionId)).toBe(true);
+    if (prepared.created) await execution.run(prepared, new AbortController().signal);
+    now = new Date(now.getTime() + stepLeaseMs + 1);
+    await tick(id);
+    await workflows.finish(claim, {
+      kind: 'failed',
+      errorCode: 'INTERNAL_ERROR',
+      retryable: false,
+    });
+    await tick(id);
+    const [run] = await workflows.list(fixture.scope, fixture.phaseId);
+    expect(run).toMatchObject({
+      status: 'awaiting_approval',
+      artifact: { sourceExecutionId: prepared.executionId },
+    });
+    expect(run!.trace).toContainEqual(
+      expect.objectContaining({ event: 'recovered', step: 'execute_prompt' }),
+    );
+    expect(generate).toHaveBeenCalledTimes(1);
+  });
+
+  it('records cancellation during dispatch and prevents a late checkpoint or artifact', async () => {
+    const fixture = await runningPhase();
+    const adapter = new MockAIProviderAdapter();
+    let dispatched!: () => void;
+    const started = new Promise<void>((resolve) => {
+      dispatched = resolve;
+    });
+    vi.spyOn(adapter, 'generateText').mockImplementation(
+      ({ abortSignal }) =>
+        new Promise((_resolve, reject) => {
+          abortSignal!.addEventListener('abort', () => reject(abortSignal!.reason), { once: true });
+          dispatched();
+        }),
+    );
+    const { workflows, tick } = worker(adapter);
+    const { id } = await startWorkflow(workflows, fixture);
+    await tick(id);
+    const running = tick(id);
+    await started;
+    const input = { action: 'cancel', runId: id, generation: 1 } as const;
+    await workflows.command(fixture.scope, fixture.phaseId, input);
+    await workflows.command(fixture.scope, fixture.phaseId, input);
+    await running;
+    const [run] = await workflows.list(fixture.scope, fixture.phaseId);
+    expect(run).toMatchObject({
+      status: 'cancelled',
+      artifact: null,
+      steps: [
+        { status: 'succeeded' },
+        { status: 'cancelled' },
+        { status: 'pending' },
+        { status: 'pending' },
+      ],
+    });
+    const [execution] =
+      await pool`select status from prompt_executions where idempotency_key = ${`workflow:${id}:1:1`}`;
+    expect(execution!.status).toBe('cancelled');
+    expect(await tick(id)).toBe(false);
+  });
+
+  it('times out approval and reopens the same wait checkpoint without redoing the draft or submission', async () => {
+    const fixture = await runningPhase();
+    let now = new Date();
+    const adapter = new MockAIProviderAdapter();
+    const generate = vi.spyOn(adapter, 'generateText');
+    const { workflows, tick } = worker(adapter, () => now);
+    const { id } = await startWorkflow(workflows, fixture);
+    await tick(id);
+    await tick(id);
+    await tick(id);
+    const readRun = async () => (await workflows.list(fixture.scope, fixture.phaseId))[0]!;
+    const waiting = await readRun();
+    const output = await submit(
+      fixture.projectId,
+      fixture.phaseId,
+      fixture.prompt,
+      waiting.artifact!.sourceExecutionId,
+    );
+    now = new Date(now.getTime() + approvalTimeoutMs + 1);
+    await tick(id);
+    expect(await readRun()).toMatchObject({ status: 'timed_out', errorCode: 'TIMEOUT' });
+    await workflows.command(fixture.scope, fixture.phaseId, {
+      action: 'resume',
+      runId: id,
+      generation: 1,
+    });
+    expect(await readRun()).toMatchObject({
+      status: 'awaiting_approval',
+      artifact: waiting.artifact,
+    });
+    await review(fixture.projectId, fixture.phaseId, output.id, 'changes_requested');
+    expect(await readRun()).toMatchObject({ status: 'changes_requested' });
+    const revision = await submit(
+      fixture.projectId,
+      fixture.phaseId,
+      fixture.prompt,
+      waiting.artifact!.sourceExecutionId,
+    );
+    expect(revision.version).toBe(output.version + 1);
+    await review(fixture.projectId, fixture.phaseId, revision.id, 'approved');
+    expect(await readRun()).toMatchObject({ status: 'changes_requested' });
+    expect(generate).toHaveBeenCalledTimes(1);
+  });
+
+  it('stops at permanent provider errors without scheduling an automatic retry', async () => {
+    const fixture = await runningPhase();
+    const adapter = new MockAIProviderAdapter({
+      simulatedError: new AppError({
+        code: 'PROVIDER_AUTH_ERROR',
+        statusCode: 502,
+        message: 'fixture-only provider failure',
+      }),
+    });
+    const { workflows, tick } = worker(adapter);
+    const { id } = await startWorkflow(workflows, fixture);
+    await tick(id);
+    await tick(id);
+    const [run] = await workflows.list(fixture.scope, fixture.phaseId);
+    expect(run).toMatchObject({
+      status: 'failed',
+      nextAttemptAt: null,
+      errorCode: 'PROVIDER_AUTH_ERROR',
+    });
+    expect(run!.steps[1]!.attempts).toBe(1);
+  });
+
+  it('enforces the work deadline before dispatch and resumes from the stopped checkpoint', async () => {
+    const fixture = await runningPhase();
+    let now = new Date();
+    const adapter = new MockAIProviderAdapter();
+    const generate = vi.spyOn(adapter, 'generateText');
+    const { workflows, tick } = worker(adapter, () => now);
+    const { id } = await startWorkflow(workflows, fixture);
+    const readRun = async () => (await workflows.list(fixture.scope, fixture.phaseId))[0]!;
+    await tick(id);
+    const validated = (await readRun()).steps[0]!.completedAt;
+    now = new Date(now.getTime() + workTimeoutMs + 1);
+    await tick(id);
+    expect(await readRun()).toMatchObject({ status: 'timed_out', step: 'execute_prompt' });
+    expect(generate).not.toHaveBeenCalled();
+    await workflows.command(fixture.scope, fixture.phaseId, {
+      action: 'resume',
+      runId: id,
+      generation: 1,
+    });
+    await tick(id);
+    await tick(id);
+    const resumed = await readRun();
+    expect(resumed.status).toBe('awaiting_approval');
+    expect(resumed.steps[0]!.completedAt).toBe(validated);
+    expect(generate).toHaveBeenCalledTimes(1);
   });
 
   it('freezes just the selected sources, rejects foreign inputs and enforces the budget and immutable history', async () => {

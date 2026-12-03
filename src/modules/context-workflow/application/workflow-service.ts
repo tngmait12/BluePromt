@@ -21,6 +21,7 @@ import {
   type WorkflowActor,
 } from '../domain/workflow-contract';
 import type { WorkflowRepository, WorkflowSession } from '../domain/workflow-repository';
+import { submissionArtifact } from './workflow-artifact-service';
 import {
   assertApplicable,
   assertCanGeneratePhasePrompt,
@@ -243,6 +244,7 @@ export class WorkflowService {
       const roadmap = current(session);
       const phase = getPhase(roadmap, phaseId);
       const options = selectionOptions(session.context);
+      const history = await session.artifacts.history(phaseId);
       return {
         revision: roadmap.revision,
         phase,
@@ -267,7 +269,11 @@ export class WorkflowService {
                   status,
                 })),
               },
-        ...(await session.artifacts.history(phaseId)),
+        ...history,
+        outputs: history.outputs.map(({ deliverables, ...output }) => {
+          const { content, ...artifact } = submissionArtifact(actor, { ...output, deliverables });
+          return { ...output, deliverables: content, artifact };
+        }),
       };
     });
   }

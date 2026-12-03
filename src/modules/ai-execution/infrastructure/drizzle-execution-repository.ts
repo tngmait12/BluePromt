@@ -478,35 +478,42 @@ export class DrizzleExecutionRepository implements ExecutionStore {
   }
 
   async requestCancel(ownerId: string, executionId: string) {
-    await this.db.transaction(async (tx) => {
-      const [row] = await tx
-        .select({ status: promptExecutions.status })
-        .from(promptExecutions)
-        .where(ownedExecution(ownerId, executionId))
-        .for('update');
-      if (!row) throw missingExecutionResource();
-      if (row.status === 'pending') {
-        await tx
-          .update(promptExecutions)
-          .set({
-            status: 'cancelled',
-            completedAt: new Date(),
-            cancelRequestedAt: new Date(),
-            quotaTokens: 0,
-            leaseExpiresAt: null,
-          })
-          .where(ownedExecution(ownerId, executionId));
-        await tx.insert(executionEvents).values({ executionId, eventType: 'execution_cancelled' });
-      } else if (row.status === 'running') {
-        await tx
-          .update(promptExecutions)
-          .set({ cancelRequestedAt: new Date() })
-          .where(
-            and(ownedExecution(ownerId, executionId), isNull(promptExecutions.cancelRequestedAt)),
-          );
-      }
-    });
+    await this.db.transaction((tx) => this.markCancellation(tx, ownerId, executionId));
     return this.getDetail(ownerId, executionId);
+  }
+
+  async markCancellation(
+    tx: Parameters<Parameters<Database['transaction']>[0]>[0],
+    ownerId: string,
+    executionId: string,
+  ) {
+    const [row] = await tx
+      .select({ status: promptExecutions.status })
+      .from(promptExecutions)
+      .where(ownedExecution(ownerId, executionId))
+      .for('update');
+    if (!row) throw missingExecutionResource();
+    if (row.status === 'pending') {
+      await tx
+        .update(promptExecutions)
+        .set({
+          status: 'cancelled',
+          completedAt: new Date(),
+          cancelRequestedAt: new Date(),
+          quotaTokens: 0,
+          leaseExpiresAt: null,
+        })
+        .where(ownedExecution(ownerId, executionId));
+      await tx.insert(executionEvents).values({ executionId, eventType: 'execution_cancelled' });
+    } else if (row.status === 'running') {
+      await tx
+        .update(promptExecutions)
+        .set({ cancelRequestedAt: new Date() })
+        .where(
+          and(ownedExecution(ownerId, executionId), isNull(promptExecutions.cancelRequestedAt)),
+        );
+    }
+    return row.status;
   }
 
   async getDetail(ownerId: string, executionId: string): Promise<ExecutionDetail> {

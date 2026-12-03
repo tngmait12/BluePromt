@@ -2,6 +2,8 @@ import { PhaseWorkspace } from '@/components/projects/phase-workspace';
 import { ProjectHeader } from '@/components/projects/project-header';
 import { WorkflowService } from '@/modules/context-workflow/application/workflow-service';
 import { DrizzleWorkflowRepository } from '@/modules/context-workflow/infrastructure/drizzle-workflow-repository';
+import { DrizzleDurableWorkflow } from '@/modules/context-workflow/infrastructure/drizzle-durable-workflow';
+import { durableWorkflowsEnabled } from '@/modules/context-workflow/infrastructure/durable-workflow-config';
 import {
   handleMissingProject,
   projectPageId,
@@ -15,16 +17,19 @@ export default async function PhasePage({
 }) {
   const actor = await requireProjectPageActor();
   const { projectId, phaseId } = await params;
-  const initial = await new WorkflowService(new DrizzleWorkflowRepository())
-    .readPhase(
-      { actorId: actor.userId, projectId: projectPageId(projectId) },
-      projectPageId(phaseId),
-    )
-    .catch(handleMissingProject);
+  const scope = { actorId: actor.userId, projectId: projectPageId(projectId) };
+  const phase = projectPageId(phaseId);
+  const [initial, runs] = await Promise.all([
+    new WorkflowService(new DrizzleWorkflowRepository()).readPhase(scope, phase),
+    new DrizzleDurableWorkflow().list(scope, phase),
+  ]).catch(handleMissingProject);
   return (
     <>
       <ProjectHeader project={initial.project} current="roadmap" />
-      <PhaseWorkspace initial={initial} />
+      <PhaseWorkspace
+        initial={initial}
+        initialRuns={{ enabled: durableWorkflowsEnabled(), runs }}
+      />
     </>
   );
 }

@@ -877,6 +877,72 @@ paths:
       responses:
         '200': { description: Snapshot list }
 
+  /projects/{projectId}/phases/{phaseId}/runs:
+    parameters: *phaseArtifactPath
+    get:
+      summary: List durable phase runs, checkpoints and draft artifact references
+      responses:
+        '200':
+          description: Workspace envelope containing the feature flag and up to ten runs
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/SuccessEnvelope'
+                  - properties:
+                      data:
+                        type: object
+                        required: [enabled, runs]
+                        properties:
+                          enabled: { type: boolean }
+                          runs:
+                            type: array
+                            maxItems: 10
+                            items:
+                              type: object
+                              description: Run status, generation, checkpoint list, redacted trace and Markdown artifact metadata
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/ForbiddenOrNotFound' }
+    post:
+      summary: Start, cancel or resume a durable phase run
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          description: Required for a start action. A replay with the same phase prompt and model returns the original run ID.
+          required: false
+          schema: { type: string, minLength: 8, maxLength: 128, pattern: '^[A-Za-z0-9._-]+$' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              oneOf:
+                - type: object
+                  additionalProperties: false
+                  required: [action, phasePromptId, expectedRevision, provider, modelId]
+                  properties:
+                    action: { const: start }
+                    phasePromptId: { type: string, format: uuid }
+                    expectedRevision: { type: integer, minimum: 1 }
+                    provider: { enum: [openai, anthropic, google] }
+                    modelId:
+                      { type: string, minLength: 1, maxLength: 120, pattern: '^[A-Za-z0-9._-]+$' }
+                - type: object
+                  additionalProperties: false
+                  required: [action, runId, generation]
+                  properties:
+                    action: { enum: [cancel, resume] }
+                    runId: { type: string, format: uuid }
+                    generation: { type: integer, minimum: 1 }
+      responses:
+        '202': { description: Workspace envelope containing the accepted run ID }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/ForbiddenOrNotFound' }
+        '409':
+          { description: Phase prerequisite, state, revision, generation or idempotency conflict }
+        '503': { description: Background workflow scheduling is disabled for start and resume }
+
   /ai/providers:
     get:
       summary: List enabled AI providers (without secrets)
