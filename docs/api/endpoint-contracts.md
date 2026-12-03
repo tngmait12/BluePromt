@@ -9,6 +9,7 @@
 ## Nhóm 1: Auth, Profile & Preferences
 
 ### 1.1 `POST /api/auth/logout`
+
 - **Auth & AuthZ**: Authenticated User (`session.user.id`).
 - **Request**: Empty body `{}`.
 - **Success (`200`)**: `{ "ok": true, "data": { "loggedOut": true } }`.
@@ -18,6 +19,7 @@
 - **Audit Event**: `user_logged_out`.
 
 ### 1.2 `GET /api/me`
+
 - **Auth & AuthZ**: Authenticated User (`user_profiles.id === session.user.id`).
 - **Request**: None.
 - **Success (`200`)**: `{ id, email, displayName, experienceMode, onboardingCompleted, preferences }`.
@@ -25,6 +27,7 @@
 - **Audit Event**: None (read-only).
 
 ### 1.3 `PATCH /api/me/preferences`
+
 - **Auth & AuthZ**: Authenticated User (`user_profiles.id === session.user.id`).
 - **Request**: `{ displayName?, experienceMode?: 'general'|'technical', onboardingCompleted?, defaultProviderSlug?, defaultModelSlug?, defaultLocale?: 'vi'|'en', defaultExportFormat?: 'markdown'|'json' }`.
 - **Validation**: Zod enum check; nếu truyền `defaultModelSlug` phải tồn tại và active trong `ai_models`.
@@ -38,6 +41,7 @@
 ## Nhóm 2: Prompt Studio (Analyze, Optimize, Evaluate, CRUD, Version, Export)
 
 ### 2.1 `GET /api/prompts`
+
 - **Auth & AuthZ**: Authenticated User; lọc cứng `WHERE user_id = session.user.id`.
 - **Pagination / Filter / Sort**: `?limit=20&cursor=...&search=...&taskType=...&tag=...&archived=false&sortBy=updatedAt&sortOrder=desc`.
 - **Validation**: `limit` `1..100`, `sortOrder` `asc|desc`.
@@ -45,6 +49,7 @@
 - **Errors**: `400 VALIDATION_ERROR`, `401 AUTH_REQUIRED`.
 
 ### 2.2 `POST /api/prompts`
+
 - **Auth & AuthZ**: Authenticated User (`prompts.user_id = session.user.id`).
 - **Request**: `{ title, description?, taskType, content, systemPrompt?, sourceType?: 'manual'|'generated', naturalLanguageRequest? }`.
 - **Validation**: `title` `1..120` chars; `content` `1..20000` chars (hoặc `naturalLanguageRequest` nếu `sourceType='generated'`); tự trích xuất `variables_schema` hợp lệ `^[a-zA-Z_][a-zA-Z0-9_]*$`.
@@ -55,11 +60,13 @@
 - **Audit Event**: `prompt_created`, `prompt_version_saved`.
 
 ### 2.3 `GET /api/prompts/{promptId}`
+
 - **Auth & AuthZ**: Owner only (`prompts.user_id === session.user.id`).
 - **Success (`200`)**: `{ prompt, latestVersion, tags[] }`.
 - **Errors**: `401`, `403 FORBIDDEN_RESOURCE` / `404 RESOURCE_NOT_FOUND`.
 
 ### 2.4 `POST /api/prompts/{promptId}/analyze`
+
 - **Auth & AuthZ**: Owner only (`prompts.user_id === session.user.id`).
 - **Request**: `{ contentOverride?: string, taskType?: string }`.
 - **Validation**: `contentOverride` <= `20000` chars; kiểm tra capability structured output.
@@ -69,6 +76,7 @@
 - **Audit Event**: `prompt_analyzed`.
 
 ### 2.5 `POST /api/prompts/{promptId}/optimize`
+
 - **Auth & AuthZ**: Owner only.
 - **Request**: `{ rawPrompt, taskType, clarifications?: Array<{ question, answer, status }>, autoSaveVersion?: boolean }`.
 - **Rate Limit / Quota**: Áp dụng `QuotaGuard` (`ai_task: prompt_optimization`).
@@ -78,6 +86,7 @@
 - **Audit Event**: `prompt_generated`, (và `prompt_version_saved` nếu `autoSaveVersion=true`).
 
 ### 2.6 `POST /api/prompts/{promptId}/evaluate`
+
 - **Auth & AuthZ**: Owner only.
 - **Request**: `{ versionNumber?: number, contentOverride?: string }`.
 - **Rate Limit / Quota**: Áp dụng `QuotaGuard` (`ai_task: prompt_evaluation`).
@@ -85,6 +94,7 @@
 - **Audit Event**: `prompt_evaluated`.
 
 ### 2.7 `GET /api/prompts/{promptId}/versions` & `POST /api/prompts/{promptId}/versions`
+
 - **Auth & AuthZ**: Owner only.
 - **`GET`**: Danh sách `prompt_versions` (bất biến) theo `versionNumber DESC` (có pagination).
 - **`POST`**: Tạo `prompt_versions` mới (`versionNumber = latest + 1`, `sourceType = 'manual'`). Request: `{ content, systemPrompt?, changeSummary? }`.
@@ -92,12 +102,14 @@
 - **Audit Event**: `prompt_version_saved`.
 
 ### 2.8 `POST /api/prompts/{promptId}/versions/{versionNumber}/restore`
+
 - **Auth & AuthZ**: Owner only.
 - **Behavior**: Không ghi đè bản hiện tại; tạo `prompt_versions` mới (`sourceType = 'restored'`) sao chép nội dung từ `versionNumber` mục tiêu.
 - **Success (`201`)**: `{ restoredVersion }`.
 - **Audit Event**: `prompt_restored`.
 
 ### 2.9 `POST /api/prompts/{promptId}/archive` & `GET /api/prompts/{promptId}/export`
+
 - **`POST /archive`**: Request `{ archived: boolean }` -> cập nhật `archived_at`. Audit: `prompt_archived` / `prompt_unarchived`.
 - **`GET /export?format=markdown|json&includeLatestExecution=false`**: Trả file `.md` hoặc `.json` sạch (không chứa secrets). Audit: `prompt_exported`.
 
@@ -106,6 +118,7 @@
 ## Nhóm 3: Prompt Execution, Stream, Cancel & History
 
 ### 3.1 `POST /api/prompts/{promptId}/execute`
+
 - **Auth & AuthZ**: Owner only (`prompts.user_id === session.user.id`).
 - **Request**: `{ versionNumber: number, provider: 'openai'|'anthropic'|'google', modelId: string, variables: Record<string, string>, stream?: boolean }`. MVP nhận phiên bản Studio đã lưu. Phase execution thuộc V1.1.
 - **Validation**:
@@ -118,11 +131,13 @@
 - **Audit Event**: `execution_started`, `execution_succeeded` | `execution_failed` | `execution_cancelled`.
 
 ### 3.2 `GET /api/executions` & `GET /api/executions/{executionId}`
+
 - **Auth & AuthZ**: Owner only (`prompt_executions.user_id === session.user.id`).
 - **Pagination / Filter**: `?limit=20&cursor=...&promptId=...&status=succeeded|failed|cancelled`.
 - **Success (`200`)**: Trả `prompt_executions` kèm `promptVersionId`, `provider`, `model`, `contextSnapshotId`, `usage`, `latencyMs`.
 
 ### 3.3 `POST /api/executions/{executionId}/cancel`
+
 - **Auth & AuthZ**: Owner only.
 - **Idempotency**: Idempotent (nếu đã `cancelled` hoặc `succeeded` trả trạng thái hiện tại, không lỗi).
 - **Success (`200`)**. Trả `{ executionId, status, execution }`. Lượt đang chạy có thể trả `running` và `execution.cancelRequested: true` trong khi worker đang xử lý abort.
@@ -133,15 +148,18 @@
 ## Nhóm 4: Development Workspace (Projects, Requirements, Clarifications, Decisions, Documents)
 
 ### 4.1 `GET /api/projects` & `POST /api/projects`
+
 - **Auth & AuthZ**: `projects.user_id === session.user.id`.
 - **`GET`** trả `{ projects }` theo thời gian cập nhật giảm dần. `?status=active|archived` lọc theo trạng thái. Khi bỏ bộ lọc, API trả cả hai trạng thái.
 - **`POST`** nhận `{ name, brief?, briefDetails? }` và trả `{ project }` với `briefRevision` ban đầu. `brief` nhận văn bản dán thủ công. `briefDetails` gồm `description`, `vision` và các mảng `targetUsers`, `platforms`, `constraints`, `goals`.
 
 ### 4.2 `GET /api/projects/{projectId}` & `PATCH /api/projects/{projectId}`
+
 - **Auth & AuthZ**: Owner via `projects.user_id === session.user.id`.
 - **`PATCH`** nhận `{ name?, brief?, briefDetails?, expectedRevision, expectedUpdatedAt? }` để sửa, hoặc `{ status: 'archived' }` để lưu trữ. Khi thay brief có cấu trúc, gửi toàn bộ `briefDetails`. Brief thay đổi làm tăng `briefRevision`. Dữ liệu cũ hoặc thao tác ghi vào dự án đã lưu trữ trả `409 CONFLICT_STATE`. Gọi lại archive trả cùng project và `archivedAt`.
 
 ### 4.3 `/api/projects/{projectId}/requirements`
+
 - **Auth & AuthZ**: Owner via `projects`.
 - **`GET`** trả `{ project, requirements, analysis, readiness }`. `analysis` và `readiness` có giá trị `null` khi brief hiện tại chưa được phân tích.
 - **`POST .../requirements`**, **`PATCH .../requirements/{requirementId}`** nhận `{ category, title, description, priority, status?, decisionId?, expectedUpdatedAt? }`, trả `{ requirement }`. `status` nhận `pending`, `assumed`, `confirmed` hoặc `rejected`. Server cấp mã ổn định, kiểm tra `decisionId` thuộc cùng project và dùng `null` khi bỏ liên kết.
@@ -150,12 +168,14 @@
 - **`POST .../requirements/extract/{analysisId}/{code}`** nhận `{ action: 'accept', requirement: { category, title, description, priority } }` hoặc `{ action: 'discard' }`. Accept lưu item với `pending`, hoặc `assumed` cho nhóm giả định. Cả hai thao tác trả cấu trúc như `GET`.
 
 ### 4.4 `/api/projects/{projectId}/clarifications`
+
 - **Auth & AuthZ**: Owner via `projects`.
 - **`GET`** trả `{ analysisId, questions, issues, readiness }` cho brief hiện tại.
 - **`POST .../{questionId}/answer`** nhận `{ resolutionStatus: 'Confirmed'|'Assumed'|'Rejected', expectedAnswerId: UUID|null, answerText?: string, suggestionId?: UUID }`. `Confirmed` cần câu trả lời hoặc phương án thuộc chính câu hỏi. `Assumed` chỉ dùng cho câu hỏi tùy chọn. Server lấy actor từ session và ghi answer, decision và history trong một transaction.
 - **`POST .../continue`** nhận `{ analysisId, useDefaults }`. Trả `{ analysisId, readiness, context }` khi các câu hỏi bắt buộc đã `Confirmed`. `useDefaults: true` ghi các mặc định còn `Pending` thành `Assumed`. Khi còn blocker, trả `409 PREREQUISITE_NOT_MET` kèm các ID câu hỏi cần xác nhận.
 
 ### 4.5 `/api/projects/{projectId}/decisions`
+
 - **Auth & AuthZ**: Owner via `projects`.
 - **`GET`** trả `{ project, decisions }` kèm lịch sử append-only và cờ `isCurrent` cho quyết định từ brief hiện tại. Trang Decisions lọc theo trạng thái.
 - **`POST`** nhận `{ topic, decisionText?, status?, rationale?, impact?, changeReason? }`. Trạng thái mặc định là `Pending`.
@@ -163,10 +183,12 @@
 - Quyết định từ câu hỏi làm rõ cập nhật qua `/clarifications/{questionId}/answer` để đồng bộ câu trả lời, lịch sử và continuation.
 
 ### 4.6 `GET /api/projects/{projectId}/documents` và `GET .../documents/{documentId}`
+
 - **Auth & AuthZ**: Owner via `projects`.
 - Trả `{ project, documents }` hoặc `{ project, document }`. Tài liệu có `latestVersionNumber`, `contextStale` và `latestVersion` gồm nội dung, trạng thái duyệt và thời điểm tạo. ID thuộc project khác trả `404`.
 
 ### 4.7 `GET /api/projects/{projectId}/context`
+
 - Trả `{ project, sourceBrief, readiness, requirements, decisions, notes }` từ cùng một project của actor. Yêu cầu và quyết định được nhóm theo trạng thái. Chỉ đọc ghi chú đang hoạt động và quyết định làm rõ của brief hiện hành.
 
 ---
@@ -174,6 +196,7 @@
 ## Nhóm 5: Specification Generation
 
 ### 5.1 `POST /api/projects/{projectId}/specs/generate`
+
 - **Auth & AuthZ**: Owner via `projects`.
 - **Request**: `{ docType: 'prd' | 'tech_spec' }` (`tech_spec` thuộc V1.1).
 - **Idempotency**: Hỗ trợ `Idempotency-Key`.
@@ -183,20 +206,42 @@
 
 ---
 
-## Nhóm 6: Workflow Templates, Phases, Dependencies, Phase Prompts & Approvals *(V1.1)*
+## Nhóm 6: Workflow Templates, Phases, Dependencies, Phase Prompts & Approvals _(V1.1)_
+
+### Triển khai Prompt 21 (2026-12-03)
+
+Các endpoint thực tế dưới `/api/projects/{projectId}` dùng session/owner scope và envelope Workspace. Project archived chỉ đọc. Template và graph DTO strict; contract đầy đủ ở `src/modules/context-workflow/domain/workflow-contract.ts` và [báo cáo Sprint 6](../implementation/sprint-6-workflow-generator.md).
+
+| Method / path                            | Input / output                                                                                                                                   |
+| ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| GET `/roadmap`                           | Project, roadmap/null, template catalog, dependency layers, blockers và lịch sử events                                                           |
+| POST `/roadmap`                          | `{ projectType, templateId? }`; tạo từ template phù hợp, 201; đã có roadmap trả 409                                                              |
+| PATCH `/roadmap`                         | `{ expectedRevision, phases, dependencies }`; chỉ khi mọi phase Draft/Blocked; 200                                                               |
+| GET `/workflow-templates`                | Catalog system và custom chỉ của project hiện tại                                                                                                |
+| POST `/workflow-templates`               | `{ key, version, title, scope:'project', applicability:{projectTypes,description}, phases, dependencies }`; 201; version bất biến                |
+| PATCH `/phases/{phaseId}`                | `{ action:'transition', expectedRevision, status, note }` hoặc `{ action:'outputs', expectedRevision, outputs:[{deliverableKey,content}] }`; 200 |
+| GET `/phases/{phaseId}/prompt-readiness` | Đủ gate trả `{eligible:true, revision, phaseId}`; thiếu trả 409 `PREREQUISITE_NOT_MET`; không sinh prompt                                        |
+
+Status: `Draft`, `Ready`, `Running`, `Review`, `Approved`, `Blocked`, `Failed`, `Skipped`. Ready/Running/Review/Approved kiểm tra dependency Approved và required inputs từ server. Review/Approved cần đủ deliverables. Cycle trả 400 `INVALID_DEPENDENCY_CYCLE`; self/dangling/duplicate graph trả 400; version conflict/invalid transition/archive trả 409. Cross-owner/project trả 404.
+
+Các mục 6.1–6.5 bên dưới là **thiết kế mở rộng chưa triển khai** (Prompt 22–23), không phải danh sách route đang chạy. Roadmap hiện tại dùng template xác định, không gọi task AI `roadmap_generation`.
 
 ### 6.1 `GET /api/workflow-templates`
+
 - **Auth & AuthZ**: Authenticated User (catalog read-only `is_active = true`).
 
 ### 6.2 `POST /api/projects/{projectId}/roadmap/generate`
+
 - **Auth & AuthZ**: Owner via `projects`.
 - **Behavior**: Gọi `roadmap_generation`, validate DAG không có chu trình (`400 INVALID_DEPENDENCY_CYCLE` nếu lỗi) và lưu `project_phases` + `phase_dependencies`. Audit: `roadmap_generated`.
 
 ### 6.3 `GET /api/projects/{projectId}/phases` & `POST .../phases/{phaseId}/prompt`
+
 - **Auth & AuthZ**: Owner via `projects`.
 - **`POST .../prompt`**: Đóng băng `context_snapshots`, gọi `phase_prompt_generation`, lưu `prompt_versions` + `phase_prompts`. Audit: `context_snapshot_created`, `phase_prompt_generated`.
 
 ### 6.4 `POST /api/projects/{projectId}/phases/{phaseId}/approve`
+
 - **Auth & AuthZ**: Owner via `projects`.
 - **Request**: `{ decision: 'approved' | 'rejected', notes?: string }`.
 - **Validation**: Nếu `decision === 'approved'`, kiểm tra toàn bộ `phase_dependencies` đều đã `approved`; nếu chưa, trả `409 PREREQUISITE_NOT_MET` (`BR-002`). Ghi `phase_approvals` (append-only).
@@ -204,6 +249,7 @@
 - **Audit Event**: `phase_approved` | `phase_rejected`.
 
 ### 6.5 `GET /api/projects/{projectId}/context/snapshots`
+
 - **Auth & AuthZ**: Owner via `projects`. Trả danh sách `context_snapshots` bất biến theo `createdAt DESC`.
 
 ---
@@ -211,10 +257,12 @@
 ## Nhóm 7: AI Provider / Model Listing & Recommendation
 
 ### 7.1 `GET /api/ai/providers` & `GET /api/ai/models`
+
 - **Auth & AuthZ**: Authenticated User (catalog read-only `is_enabled = true`; **không trả `secret_env_var_name` hoặc bất kỳ key nào**).
 - **Filter**: `?provider=openai|anthropic|google&supportsStructuredOutput=true`.
 
 ### 7.2 `POST /api/ai/recommend`
+
 - **Auth & AuthZ**: Authenticated User.
 - **Request**: `{ taskType, requireStructuredOutput?, estimatedInputTokens? }`.
 - **Success (`200`)**: `{ recommendedModel, alternatives[] }` dựa trên `ai_task_configs` và `ai_model_capabilities`.
@@ -224,9 +272,11 @@
 ## Nhóm 8: Usage & Quota
 
 ### 8.1 `GET /api/usage/quota`
+
 - **Auth & AuthZ**: Authenticated User (`usage_quotas.user_id === session.user.id`).
 - **Success (`200`)**. `{ dailyRequestLimit, dailyRequestsUsed, dailyResetsAt, monthlyTokenLimit, monthlyTokensAccounted, monthlyResetsAt }`. Giữ alias `monthlyTokensUsed` và `resetAt` để tương thích. Ngân sách tháng bao gồm reservation chưa đối soát.
 
 ### 8.2 `GET /api/usage/history`
+
 - **Auth & AuthZ**: Authenticated User (`usage_records.user_id === session.user.id`).
 - **Pagination / Filter**: `?limit=20&cursor=...&from=...&to=...`.

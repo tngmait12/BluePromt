@@ -7,7 +7,7 @@ export function ProjectHeader({
   current,
 }: {
   project: Project;
-  current: 'overview' | 'requirements' | 'decisions' | 'documents';
+  current: 'overview' | 'requirements' | 'decisions' | 'documents' | 'roadmap';
 }) {
   const base = `/projects/${project.id}`;
   return (
@@ -29,6 +29,7 @@ export function ProjectHeader({
             ['requirements', `${base}/requirements`, 'Yêu cầu và làm rõ'],
             ['decisions', `${base}/decisions`, 'Nhật ký quyết định'],
             ['documents', `${base}/documents`, 'Tài liệu'],
+            ['roadmap', `${base}/roadmap`, 'Roadmap'],
           ] as const
         ).map(([tab, href, label]) => (
           <Link

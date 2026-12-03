@@ -1,0 +1,76 @@
+{
+  "docType": "architecture_overview",
+  "templateVersion": "1.0.0",
+  "sharedVersion": "1.0.0",
+  "schemaVersion": 1,
+  "title": {
+    "vi": "Tổng quan kiến trúc",
+    "en": "Architecture Overview"
+  },
+  "sections": [
+    {
+      "key": "boundary",
+      "heading": {
+        "vi": "Ranh giới hệ thống",
+        "en": "System boundary"
+      },
+      "instruction": "Cover system boundary using the supplied sources.",
+      "categories": ["functional", "context"],
+      "briefFields": ["description", "platforms"],
+      "requiredInputs": ["functional|context"],
+      "question": {
+        "vi": "Bạn có thể bổ sung dữ liệu cho mục ranh giới hệ thống?",
+        "en": "What information can you provide for system boundary?"
+      },
+      "roles": ["item"]
+    },
+    {
+      "key": "components",
+      "heading": {
+        "vi": "Thành phần",
+        "en": "Components"
+      },
+      "instruction": "Cover components using the supplied sources.",
+      "categories": ["functional", "dependency"],
+      "briefFields": ["platforms"],
+      "requiredInputs": [],
+      "question": {
+        "vi": "Bạn có thể bổ sung dữ liệu cho mục thành phần?",
+        "en": "What information can you provide for components?"
+      },
+      "roles": ["item"]
+    },
+    {
+      "key": "interactions",
+      "heading": {
+        "vi": "Tương tác",
+        "en": "Interactions"
+      },
+      "instruction": "Cover interactions using the supplied sources.",
+      "categories": ["input_output", "dependency"],
+      "briefFields": [],
+      "requiredInputs": ["input_output|dependency"],
+      "question": {
+        "vi": "Bạn có thể bổ sung dữ liệu cho mục tương tác?",
+        "en": "What information can you provide for interactions?"
+      },
+      "roles": ["item"]
+    },
+    {
+      "key": "decisions",
+      "heading": {
+        "vi": "Quyết định mở",
+        "en": "Open decisions"
+      },
+      "instruction": "Cover open decisions using the supplied sources.",
+      "categories": ["unknown", "constraint"],
+      "briefFields": ["constraints"],
+      "requiredInputs": [],
+      "question": {
+        "vi": "Bạn có thể bổ sung dữ liệu cho mục quyết định mở?",
+        "en": "What information can you provide for open decisions?"
+      },
+      "roles": ["item"]
+    }
+  ]
+}

@@ -59,7 +59,11 @@ export default async function DecisionsPage({
         </p>
       )}
       {visible.map((item) => (
-        <article key={item.id} className="space-y-2 rounded-xl border bg-card p-4">
+        <article
+          key={item.id}
+          id={`decision-${item.id}`}
+          className="scroll-mt-4 space-y-2 rounded-xl border bg-card p-4"
+        >
           <div className="flex flex-wrap gap-2">
             <Badge>{item.status}</Badge>
             {!item.isCurrent && <Badge variant="outline">Brief cũ</Badge>}

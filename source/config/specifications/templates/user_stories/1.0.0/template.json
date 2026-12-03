@@ -1,0 +1,44 @@
+{
+  "docType": "user_stories",
+  "templateVersion": "1.0.0",
+  "sharedVersion": "1.0.0",
+  "schemaVersion": 1,
+  "title": {
+    "vi": "User Stories và tiêu chí chấp nhận",
+    "en": "User Stories and Acceptance Criteria"
+  },
+  "sections": [
+    {
+      "key": "actors",
+      "heading": {
+        "vi": "Vai trò và mục tiêu",
+        "en": "Roles and goals"
+      },
+      "instruction": "Cover roles and goals using the supplied sources.",
+      "categories": ["actor", "goal"],
+      "briefFields": ["targetUsers", "goals"],
+      "requiredInputs": [],
+      "question": {
+        "vi": "Bạn có thể bổ sung dữ liệu cho mục vai trò và mục tiêu?",
+        "en": "What information can you provide for roles and goals?"
+      },
+      "roles": ["item"]
+    },
+    {
+      "key": "stories",
+      "heading": {
+        "vi": "User stories và tiêu chí kiểm chứng",
+        "en": "Stories and acceptance criteria"
+      },
+      "instruction": "Cover stories and acceptance criteria using the supplied sources.",
+      "categories": ["functional", "acceptance_criteria", "actor", "goal"],
+      "briefFields": ["targetUsers", "goals"],
+      "requiredInputs": ["actor", "goal", "functional", "acceptance_criteria"],
+      "question": {
+        "vi": "Bạn có thể bổ sung dữ liệu cho mục user stories và tiêu chí kiểm chứng?",
+        "en": "What information can you provide for stories and acceptance criteria?"
+      },
+      "roles": ["actor", "goal", "story", "acceptance_criterion"]
+    }
+  ]
+}

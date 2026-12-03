@@ -21,6 +21,7 @@ import type {
   RequirementSnapshot,
 } from '@/modules/workspace/domain/workspace-model';
 import { emptyBriefDetails, type BriefDetails } from '@/modules/workspace/domain/project-planner';
+import type { SpecificationPayload } from '@/modules/workspace/domain/specification-contract';
 
 export const projects = pgTable(
   'projects',
@@ -251,11 +252,86 @@ export const documentVersions = pgTable(
     versionNumber: integer('version_number').notNull(),
     contentMd: text('content_md').notNull(),
     reviewStatus: text('review_status').notNull().default('draft'),
+    parentVersionNumber: integer('parent_version_number'),
+    operation: text('operation'),
+    actorUserId: uuid('actor_user_id').references(() => userProfiles.id, { onDelete: 'restrict' }),
+    payload: jsonb('payload').$type<SpecificationPayload>(),
+    generationMeta: jsonb('generation_meta').$type<{
+      taskId: string;
+      provider: string;
+      modelId: string;
+    }>(),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [
     check('chk_doc_versions_positive', sql`${table.versionNumber} > 0`),
     uniqueIndex('uq_doc_versions_num').on(table.documentId, table.versionNumber),
+    foreignKey({
+      name: 'fk_doc_version_parent',
+      columns: [table.documentId, table.parentVersionNumber],
+      foreignColumns: [table.documentId, table.versionNumber],
+    }),
+    check(
+      'chk_doc_version_operation',
+      sql`
+      ${table.operation} IS NULL OR (
+        ${table.actorUserId} IS NOT NULL AND ${table.payload} IS NOT NULL
+        AND jsonb_typeof(${table.payload}) = 'object'
+        AND ((${table.versionNumber} = 1 AND ${table.parentVersionNumber} IS NULL)
+          OR (${table.versionNumber} > 1 AND ${table.parentVersionNumber} IS NOT NULL
+              AND ${table.parentVersionNumber} = ${table.versionNumber} - 1))
+        AND ((${table.operation} IN ('generate', 'edit', 'regenerate_section') AND ${table.reviewStatus} = 'draft')
+          OR (${table.operation} = 'review' AND ${table.reviewStatus} = 'reviewed')
+          OR (${table.operation} = 'approve' AND ${table.reviewStatus} = 'approved'))
+      )
+    `,
+    ),
+  ],
+);
+
+export const documentOperations = pgTable(
+  'document_operations',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    projectId: uuid('project_id')
+      .notNull()
+      .references(() => projects.id, { onDelete: 'cascade' }),
+    actorUserId: uuid('actor_user_id')
+      .notNull()
+      .references(() => userProfiles.id, { onDelete: 'cascade' }),
+    action: text('action').notNull(),
+    idempotencyKey: text('idempotency_key').notNull(),
+    requestDigest: text('request_digest').notNull(),
+    attempt: uuid('attempt').notNull(),
+    leaseUntil: timestamp('lease_until', { withTimezone: true }).notNull(),
+    result: jsonb('result'),
+  },
+  (table) => [
+    uniqueIndex('uq_document_operation_key').on(
+      table.projectId,
+      table.actorUserId,
+      table.action,
+      table.idempotencyKey,
+    ),
+  ],
+);
+
+export const specificationDispatches = pgTable(
+  'specification_dispatches',
+  {
+    id: uuid('id').primaryKey(),
+    actorUserId: uuid('actor_user_id')
+      .notNull()
+      .references(() => userProfiles.id, { onDelete: 'cascade' }),
+    operationId: uuid('operation_id')
+      .notNull()
+      .references(() => documentOperations.id, { onDelete: 'cascade' }),
+    tokens: integer('tokens').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    index('idx_spec_dispatch_actor_time').on(table.actorUserId, table.createdAt),
+    check('chk_spec_dispatch_tokens', sql`${table.tokens} >= 0`),
   ],
 );
 

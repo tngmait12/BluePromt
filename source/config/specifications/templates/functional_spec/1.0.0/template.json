@@ -1,0 +1,76 @@
+{
+  "docType": "functional_spec",
+  "templateVersion": "1.0.0",
+  "sharedVersion": "1.0.0",
+  "schemaVersion": 1,
+  "title": {
+    "vi": "Đặc tả chức năng",
+    "en": "Functional Specification"
+  },
+  "sections": [
+    {
+      "key": "actors",
+      "heading": {
+        "vi": "Tác nhân",
+        "en": "Actors"
+      },
+      "instruction": "Cover actors using the supplied sources.",
+      "categories": ["actor"],
+      "briefFields": ["targetUsers"],
+      "requiredInputs": [],
+      "question": {
+        "vi": "Bạn có thể bổ sung dữ liệu cho mục tác nhân?",
+        "en": "What information can you provide for actors?"
+      },
+      "roles": ["item"]
+    },
+    {
+      "key": "flows",
+      "heading": {
+        "vi": "Luồng chính",
+        "en": "Main flows"
+      },
+      "instruction": "Cover main flows using the supplied sources.",
+      "categories": ["functional"],
+      "briefFields": [],
+      "requiredInputs": ["functional"],
+      "question": {
+        "vi": "Bạn có thể bổ sung dữ liệu cho mục luồng chính?",
+        "en": "What information can you provide for main flows?"
+      },
+      "roles": ["item"]
+    },
+    {
+      "key": "exceptions",
+      "heading": {
+        "vi": "Ngoại lệ",
+        "en": "Exceptions"
+      },
+      "instruction": "Cover exceptions using the supplied sources.",
+      "categories": ["business_rule", "constraint"],
+      "briefFields": ["constraints"],
+      "requiredInputs": [],
+      "question": {
+        "vi": "Bạn có thể bổ sung dữ liệu cho mục ngoại lệ?",
+        "en": "What information can you provide for exceptions?"
+      },
+      "roles": ["item"]
+    },
+    {
+      "key": "outcomes",
+      "heading": {
+        "vi": "Kết quả",
+        "en": "Outcomes"
+      },
+      "instruction": "Cover outcomes using the supplied sources.",
+      "categories": ["acceptance_criteria", "input_output"],
+      "briefFields": [],
+      "requiredInputs": ["acceptance_criteria|input_output"],
+      "question": {
+        "vi": "Bạn có thể bổ sung dữ liệu cho mục kết quả?",
+        "en": "What information can you provide for outcomes?"
+      },
+      "roles": ["item"]
+    }
+  ]
+}

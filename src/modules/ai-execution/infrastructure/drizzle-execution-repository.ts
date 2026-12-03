@@ -10,6 +10,7 @@ import {
   promptVersions,
   prompts,
   usageQuotas,
+  specificationDispatches,
   usageRecords,
 } from '@/infrastructure/db/schema';
 import { AppError } from '@/shared/errors/app-error';
@@ -130,7 +131,7 @@ async function readDuplicate(
   return existing?.executionId ?? null;
 }
 
-async function quotaSnapshot(
+export async function quotaSnapshot(
   db: Pick<Database, 'select'>,
   ownerId: string,
   limits: { dailyRequestLimit: number; monthlyTokenLimit: number },
@@ -152,12 +153,27 @@ async function quotaSnapshot(
         sql`${promptExecutions.createdAt} >= ${windows.monthStart.toISOString()}::timestamptz`,
       ),
     );
+  const [specificationUsage] = await db
+    .select({
+      daily:
+        sql<number>`count(*) filter (where ${specificationDispatches.createdAt} >= ${windows.dayStart.toISOString()}::timestamptz)`.mapWith(
+          Number,
+        ),
+      monthly: sql<number>`coalesce(sum(${specificationDispatches.tokens}), 0)`.mapWith(Number),
+    })
+    .from(specificationDispatches)
+    .where(
+      and(
+        eq(specificationDispatches.actorUserId, ownerId),
+        sql`${specificationDispatches.createdAt} >= ${windows.monthStart.toISOString()}::timestamptz`,
+      ),
+    );
   return {
     dailyRequestLimit: limits.dailyRequestLimit,
-    dailyRequestsUsed: usage?.daily ?? 0,
+    dailyRequestsUsed: (usage?.daily ?? 0) + (specificationUsage?.daily ?? 0),
     dailyResetsAt: windows.dayEnd.toISOString(),
     monthlyTokenLimit: limits.monthlyTokenLimit,
-    monthlyTokensAccounted: usage?.monthly ?? 0,
+    monthlyTokensAccounted: (usage?.monthly ?? 0) + (specificationUsage?.monthly ?? 0),
     monthlyResetsAt: windows.monthEnd.toISOString(),
   };
 }
@@ -525,7 +541,7 @@ export class DrizzleExecutionRepository implements ExecutionStore {
             eq(promptExecutions.userId, ownerId),
             executionId ? eq(promptExecutions.id, executionId) : undefined,
             inArray(promptExecutions.status, active),
-          sql`coalesce(${promptExecutions.leaseExpiresAt}, ${promptExecutions.createdAt} + ${LEASE_MS} * interval '1 millisecond') <= now()`,
+            sql`coalesce(${promptExecutions.leaseExpiresAt}, ${promptExecutions.createdAt} + ${LEASE_MS} * interval '1 millisecond') <= now()`,
           ),
         )
         .returning({ executionId: promptExecutions.id, status: promptExecutions.status });

@@ -43,6 +43,27 @@
       "when": 1796210184426,
       "tag": "0005_project_planner",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1796264398168,
+      "tag": "0006_specification_generator",
+      "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1796264618898,
+      "tag": "0007_specification_quota",
+      "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1796281420451,
+      "tag": "0008_workflow_generator",
+      "breakpoints": true
     }
   ]
 }

@@ -26,6 +26,13 @@ import { PATCH as editDecision } from '@/app/api/projects/[projectId]/decisions/
 import { GET as getContext } from '@/app/api/projects/[projectId]/context/route';
 import { GET as listDocuments } from '@/app/api/projects/[projectId]/documents/route';
 import { GET as getDocument } from '@/app/api/projects/[projectId]/documents/[documentId]/route';
+import { POST as generateSpecification } from '@/app/api/projects/[projectId]/specs/generate/route';
+import { POST as reviewSpecification } from '@/app/api/projects/[projectId]/documents/[documentId]/review/route';
+import { POST as approveSpecification } from '@/app/api/projects/[projectId]/documents/[documentId]/approve/route';
+import { POST as regenerateSpecificationSection } from '@/app/api/projects/[projectId]/documents/[documentId]/sections/[sectionKey]/regenerate/route';
+import { GET as getSectionSources } from '@/app/api/projects/[projectId]/documents/[documentId]/sections/[sectionKey]/sources/route';
+import { POST as editSpecificationSection } from '@/app/api/projects/[projectId]/documents/[documentId]/sections/[sectionKey]/edit/route';
+import { GET as getSpecificationVersion } from '@/app/api/projects/[projectId]/documents/[documentId]/versions/[versionNumber]/route';
 import * as schema from '@/infrastructure/db/schema';
 import { AppError } from '@/shared/errors/app-error';
 import { RequirementAnalyzer } from '../application/requirement-analyzer';
@@ -46,6 +53,8 @@ import type {
   RequirementRecord,
 } from '../domain/workspace-repository';
 import { DrizzleWorkspaceRepository } from './drizzle-workspace-repository';
+import type { AIProviderPort } from '@/modules/ai-execution/domain/provider-port';
+import type { Database } from '@/infrastructure/db/client';
 
 vi.mock('server-only', () => ({}));
 vi.mock('@/modules/identity/application/auth-guards', () => ({
@@ -57,6 +66,18 @@ vi.mock('@/modules/identity/application/auth-guards', () => ({
 vi.mock('./workspace-runtime', () => ({
   createWorkspaceRuntime: () => ({ repository, service }),
 }));
+vi.mock('@/infrastructure/db/client', () => ({ getDb: () => integrationDb }));
+vi.mock('@/modules/ai-execution/infrastructure/vercel-ai-adapter', () => ({
+  VercelAISDKAdapter: class {
+    discoverCapabilities = () => ({
+      supportsStructuredOutput: true,
+      maxContextTokens: 100_000,
+      maxOutputTokens: 8192,
+    });
+    generateStructured = (...args: Parameters<AIProviderPort['generateStructured']>) =>
+      generateFixture(...args);
+  },
+}));
 
 const owner = randomUUID();
 const outsider = randomUUID();
@@ -65,6 +86,8 @@ let actor: string | null = owner;
 let pool: ReturnType<typeof postgres>;
 let repository: DrizzleWorkspaceRepository;
 let service: WorkspaceService;
+let integrationDb: Database;
+const generateFixture = vi.fn();
 
 const ctx = <T extends Record<string, string>>(params: T) => ({ params: Promise.resolve(params) });
 const request = (method: string, body?: object) =>
@@ -130,9 +153,9 @@ describe.skipIf(!url)('Workspace HTTP and PostgreSQL using deterministic AI fixt
     `,
       )
       .simple();
-    const db = drizzle(pool, { schema });
-    await migrate(db, { migrationsFolder: resolve('drizzle') });
-    repository = new DrizzleWorkspaceRepository(db);
+    integrationDb = drizzle(pool, { schema });
+    await migrate(integrationDb, { migrationsFolder: resolve('drizzle') });
+    repository = new DrizzleWorkspaceRepository(integrationDb);
     await pool`insert into auth.users (id, email) values (${owner}, 'owner@example.test'), (${outsider}, 'other@example.test')`;
   }, 20_000);
 
@@ -145,6 +168,276 @@ describe.skipIf(!url)('Workspace HTTP and PostgreSQL using deterministic AI fixt
   });
   afterAll(async () => {
     await pool?.end();
+  });
+
+  it('generates only from scoped sources and appends review, approval and regeneration', async () => {
+    const project = await createProject('Library planning');
+    const projectParams = ctx({ projectId: project.id });
+    const post = (body: object) =>
+      new Request('http://localhost/api/projects', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Idempotency-Key': randomUUID() },
+        body: JSON.stringify(body),
+      });
+    generateFixture.mockReset();
+    const missing = await data<{ outcome: string; blockers: object[] }>(
+      await generateSpecification(post({ docType: 'prd' }), projectParams),
+    );
+    expect(missing).toMatchObject({
+      outcome: 'blocked',
+      blockers: expect.arrayContaining([
+        expect.objectContaining({ sectionKey: 'scope', reason: 'missing_input' }),
+      ]),
+    });
+    expect(generateFixture).not.toHaveBeenCalled();
+    const requirement = await repository.saveRequirement(owner, project.id, {
+      category: 'functional',
+      priority: 'must',
+      title: 'Export',
+      description: 'Export the reading list.',
+      status: 'confirmed',
+    });
+    const goal = await repository.saveRequirement(owner, project.id, {
+      category: 'goal',
+      priority: 'must',
+      title: 'Organize',
+      description: 'Organize a reading list.',
+      status: 'confirmed',
+    });
+    const rejected = await repository.saveRequirement(owner, project.id, {
+      category: 'functional',
+      priority: 'must',
+      title: 'Rejected',
+      description: 'REJECTED_MARKER',
+      status: 'rejected',
+    });
+    const otherProject = await createProject('UNRELATED_MARKER');
+    const privateOwner = randomUUID();
+    await pool`insert into auth.users (id, email) values (${privateOwner}, 'private-spec@example.test')`;
+    const privateProject = await repository.createProject(privateOwner, {
+      name: 'Private project',
+    });
+    const foreignInput = {
+      category: 'functional',
+      priority: 'must',
+      title: 'Private scope',
+      description: 'FOREIGN_REQUIREMENT_MARKER',
+      status: 'confirmed',
+    } as const;
+    const sibling = await repository.saveRequirement(owner, otherProject.id, foreignInput);
+    const privateRequirement = await repository.saveRequirement(
+      privateOwner,
+      privateProject.id,
+      foreignInput,
+    );
+    await repository.saveRequirement(owner, project.id, {
+      ...foreignInput,
+      category: 'actor',
+      description: 'Unused actor.',
+    });
+    let injectedRef: string | undefined;
+    generateFixture.mockImplementation(({ userContent }: { userContent: string }) => {
+      expect(userContent).not.toContain('REJECTED_MARKER');
+      expect(userContent).not.toContain('UNRELATED_MARKER');
+      expect(userContent).not.toContain('FOREIGN_REQUIREMENT_MARKER');
+      for (const { id } of [sibling, privateRequirement, rejected])
+        expect(userContent).not.toContain(id);
+      const { sections } = JSON.parse(
+        userContent.slice(userContent.indexOf('\n') + 1, userContent.lastIndexOf('\n')),
+      ) as {
+        sections: {
+          key: string;
+          requiredInputs: string[];
+          sources: { ref: string; category: string }[];
+        }[];
+      };
+      return {
+        data: {
+          result: {
+            outcome: 'generated',
+            sections: sections.map(({ key, requiredInputs, sources }) => ({
+              key,
+              blocks: requiredInputs.map((category) => ({
+                groupKey: key,
+                role: 'item',
+                content: {
+                  kind: 'confirmed_fact',
+                  ref: injectedRef ?? sources.find((source) => source.category === category)!.ref,
+                },
+              })),
+            })),
+          },
+        },
+        usage: { inputTokens: 10, outputTokens: 10, totalTokens: 20 },
+      };
+    });
+    type Saved = {
+      outcome: string;
+      documentId: string;
+      version: {
+        versionNumber: number;
+        reviewStatus: string;
+        contentMd: string;
+        payload: { requirementIds: string[]; sections: unknown[] };
+      };
+    };
+    const generation = post({ docType: 'prd' });
+    const retry = generation.clone();
+    const created = await data<Saved>(await generateSpecification(generation, projectParams));
+    expect(created.outcome).toBe('generated');
+    expect([...created.version.payload.requirementIds].sort()).toEqual(
+      [goal.id, requirement.id].sort(),
+    );
+    expect(created.version.contentMd).toContain('Export the reading list');
+    expect(await data(await generateSpecification(retry, projectParams))).toEqual(created);
+    expect(generateFixture).toHaveBeenCalledTimes(1);
+    const target = { projectId: project.id, documentId: created.documentId };
+    const documentParams = ctx(target);
+    const sourcesRequest = new Request('http://localhost/sources?version=1');
+    const sourceParams = ctx({ ...target, sectionKey: 'scope' });
+    injectedRef = 'requirement:' + privateRequirement.id + ':description';
+    const invalidGeneration = await regenerateSpecificationSection(
+      post({ expectedVersionNumber: 1 }),
+      sourceParams,
+    );
+    expect(invalidGeneration.status).toBe(502);
+    expect(await invalidGeneration.json()).toMatchObject({
+      error: { code: 'INVALID_AI_STRUCTURED_OUTPUT' },
+    });
+    injectedRef = undefined;
+    for (const invalid of [sibling, privateRequirement, rejected]) {
+      await data(
+        await editSpecificationSection(
+          post({
+            expectedVersionNumber: 1,
+            blocks: [
+              {
+                groupKey: 'scope',
+                role: 'item',
+                content: {
+                  kind: 'confirmed_fact',
+                  ref: 'requirement:' + invalid.id + ':description',
+                },
+              },
+            ],
+          }),
+          sourceParams,
+        ),
+        400,
+      );
+    }
+    actor = outsider;
+    await data(
+      await getSpecificationVersion(request('GET'), ctx({ ...target, versionNumber: '1' })),
+      404,
+    );
+    await data(await getSectionSources(sourcesRequest, sourceParams), 404);
+    actor = owner;
+    const editSources = await data<{ sources: { sourceId: string; value: string }[] }>(
+      await getSectionSources(sourcesRequest, sourceParams),
+    );
+    expect(editSources.sources).toEqual(
+      expect.arrayContaining([expect.objectContaining({ sourceId: requirement.id })]),
+    );
+    expect(JSON.stringify(editSources.sources)).not.toContain('REJECTED_MARKER');
+    await data(
+      await getSectionSources(
+        sourcesRequest,
+        ctx({
+          ...target,
+          projectId: otherProject.id,
+          sectionKey: 'scope',
+        }),
+      ),
+      404,
+    );
+    await data(await approveSpecification(post({ expectedVersionNumber: 1 }), documentParams), 409);
+    await data(await reviewSpecification(post({ expectedVersionNumber: 1 }), documentParams));
+    await data(await getSectionSources(sourcesRequest, sourceParams), 409);
+    const approved = await data<Saved>(
+      await approveSpecification(post({ expectedVersionNumber: 2 }), documentParams),
+    );
+    expect(approved.version).toMatchObject({
+      versionNumber: 3,
+      reviewStatus: 'approved',
+      contentMd: created.version.contentMd,
+    });
+    const regenerated = await data<Saved>(
+      await regenerateSpecificationSection(
+        post({ expectedVersionNumber: 3 }),
+        ctx({ ...target, sectionKey: 'scope' }),
+      ),
+    );
+    expect(regenerated.version).toMatchObject({ versionNumber: 4, reviewStatus: 'draft' });
+    expect(regenerated.version.payload.sections).toEqual(created.version.payload.sections);
+    const editParams = ctx({ ...target, sectionKey: 'success' });
+    const makeEdit = () =>
+      post({
+        expectedVersionNumber: 4,
+        blocks: [
+          {
+            groupKey: 'success',
+            role: 'item',
+            content: {
+              kind: 'pending_decision',
+              question: 'Đo kết quả thế nào?',
+              refs: [],
+            },
+          },
+        ],
+      });
+    const attempts = await Promise.all([
+      editSpecificationSection(makeEdit(), editParams),
+      editSpecificationSection(makeEdit(), editParams),
+    ]);
+    expect(attempts.map(({ status }) => status).sort()).toEqual([200, 409]);
+    const edited = await data<Saved>(attempts.find(({ status }) => status === 200)!);
+    expect(edited.version).toMatchObject({ versionNumber: 5, reviewStatus: 'draft' });
+    expect(edited.version.contentMd).toContain('Chờ quyết định');
+    await data(await reviewSpecification(post({ expectedVersionNumber: 5 }), documentParams));
+    const approvedAgain = await data<Saved>(
+      await approveSpecification(post({ expectedVersionNumber: 6 }), documentParams),
+    );
+    const editedApproved = await data<Saved>(
+      await editSpecificationSection(
+        post({
+          expectedVersionNumber: 7,
+          blocks: [],
+        }),
+        editParams,
+      ),
+    );
+    expect(editedApproved.version).toMatchObject({
+      parentVersionNumber: 7,
+      versionNumber: 8,
+      reviewStatus: 'draft',
+    });
+    expect(editedApproved.version.contentMd).not.toEqual(approvedAgain.version.contentMd);
+    const historical = await data<{ version: Saved['version'] }>(
+      await getSpecificationVersion(request('GET'), ctx({ ...target, versionNumber: '7' })),
+    );
+    expect(historical.version).toEqual(approvedAgain.version);
+    const original = await data<{ version: Saved['version'] }>(
+      await getSpecificationVersion(request('GET'), ctx({ ...target, versionNumber: '3' })),
+    );
+    expect(original.version).toEqual(approved.version);
+    await data(
+      await getSpecificationVersion(
+        request('GET'),
+        ctx({
+          ...target,
+          projectId: otherProject.id,
+          versionNumber: '3',
+        }),
+      ),
+      404,
+    );
+    await expect(
+      pool`update document_versions set content_md = 'overwrite' where document_id = ${target.documentId} and version_number = 3`,
+    ).rejects.toThrow('immutable');
+    await expect(
+      pool`delete from document_versions where document_id = ${target.documentId} and version_number = 7`,
+    ).rejects.toThrow('immutable');
   });
 
   it('persists candidates for review and reuses the result for the same brief', async () => {
@@ -534,7 +827,12 @@ describe.skipIf(!url)('Workspace HTTP and PostgreSQL using deterministic AI fixt
     const docIds = [randomUUID(), randomUUID(), randomUUID()] as const;
     const [draft, approved, foreign] = docIds;
     await pool`insert into project_documents (id, project_id, doc_type, title, latest_version_number) values (${draft}, ${first.id}, 'prd', 'Draft', 1), (${approved}, ${first.id}, 'prd', 'Approved', 1), (${foreign}, ${second.project.id}, 'prd', 'Foreign', 1)`;
-    await pool`insert into document_versions (document_id, version_number, content_md, review_status) values (${draft}, 1, 'Own draft', 'draft'), (${approved}, 1, 'Own approved', 'approved'), (${foreign}, 1, 'Private version', 'draft')`;
+    await pool.begin(async (tx) => {
+      // Simulate document versions that existed before the specification migration.
+      await tx`alter table document_versions disable trigger trg_validate_new_document_version`;
+      await tx`insert into document_versions (document_id, version_number, content_md, review_status) values (${draft}, 1, 'Own draft', 'draft'), (${approved}, 1, 'Own approved', 'approved'), (${foreign}, 1, 'Private version', 'draft')`;
+      await tx`alter table document_versions enable trigger trg_validate_new_document_version`;
+    });
     await pool`insert into context_items (project_id, item_type, title, content) values (${first.id}, 'note', 'Own note', 'Own detail'), (${second.project.id}, 'note', 'Private note', 'Private detail')`;
     const action = request('PATCH', {
       status: 'Confirmed',

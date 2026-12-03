@@ -1,0 +1,76 @@
+{
+  "docType": "database_design_brief",
+  "templateVersion": "1.0.0",
+  "sharedVersion": "1.0.0",
+  "schemaVersion": 1,
+  "title": {
+    "vi": "Thiết kế cơ sở dữ liệu",
+    "en": "Database Design Brief"
+  },
+  "sections": [
+    {
+      "key": "storage",
+      "heading": {
+        "vi": "Dữ liệu cần lưu",
+        "en": "Data to store"
+      },
+      "instruction": "Cover data to store using the supplied sources.",
+      "categories": ["input_output", "functional"],
+      "briefFields": [],
+      "requiredInputs": ["input_output", "functional"],
+      "question": {
+        "vi": "Bạn có thể bổ sung dữ liệu cho mục dữ liệu cần lưu?",
+        "en": "What information can you provide for data to store?"
+      },
+      "roles": ["item"]
+    },
+    {
+      "key": "relationships",
+      "heading": {
+        "vi": "Quan hệ",
+        "en": "Relationships"
+      },
+      "instruction": "Cover relationships using the supplied sources.",
+      "categories": ["input_output", "business_rule"],
+      "briefFields": [],
+      "requiredInputs": [],
+      "question": {
+        "vi": "Bạn có thể bổ sung dữ liệu cho mục quan hệ?",
+        "en": "What information can you provide for relationships?"
+      },
+      "roles": ["item"]
+    },
+    {
+      "key": "integrity",
+      "heading": {
+        "vi": "Toàn vẹn",
+        "en": "Integrity"
+      },
+      "instruction": "Cover integrity using the supplied sources.",
+      "categories": ["business_rule", "constraint"],
+      "briefFields": ["constraints"],
+      "requiredInputs": [],
+      "question": {
+        "vi": "Bạn có thể bổ sung dữ liệu cho mục toàn vẹn?",
+        "en": "What information can you provide for integrity?"
+      },
+      "roles": ["item"]
+    },
+    {
+      "key": "lifecycle",
+      "heading": {
+        "vi": "Vòng đời",
+        "en": "Lifecycle"
+      },
+      "instruction": "Cover lifecycle using the supplied sources.",
+      "categories": ["functional", "non_functional"],
+      "briefFields": [],
+      "requiredInputs": [],
+      "question": {
+        "vi": "Bạn có thể bổ sung dữ liệu cho mục vòng đời?",
+        "en": "What information can you provide for lifecycle?"
+      },
+      "roles": ["item"]
+    }
+  ]
+}

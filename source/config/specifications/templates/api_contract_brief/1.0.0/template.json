@@ -1,0 +1,76 @@
+{
+  "docType": "api_contract_brief",
+  "templateVersion": "1.0.0",
+  "sharedVersion": "1.0.0",
+  "schemaVersion": 1,
+  "title": {
+    "vi": "Đặc tả hợp đồng API",
+    "en": "API Contract Brief"
+  },
+  "sections": [
+    {
+      "key": "callers",
+      "heading": {
+        "vi": "Bên gọi",
+        "en": "Callers"
+      },
+      "instruction": "Cover callers using the supplied sources.",
+      "categories": ["actor", "dependency"],
+      "briefFields": ["targetUsers"],
+      "requiredInputs": [],
+      "question": {
+        "vi": "Bạn có thể bổ sung dữ liệu cho mục bên gọi?",
+        "en": "What information can you provide for callers?"
+      },
+      "roles": ["item"]
+    },
+    {
+      "key": "operations",
+      "heading": {
+        "vi": "Thao tác",
+        "en": "Operations"
+      },
+      "instruction": "Cover operations using the supplied sources.",
+      "categories": ["functional", "input_output"],
+      "briefFields": [],
+      "requiredInputs": ["functional"],
+      "question": {
+        "vi": "Bạn có thể bổ sung dữ liệu cho mục thao tác?",
+        "en": "What information can you provide for operations?"
+      },
+      "roles": ["item"]
+    },
+    {
+      "key": "io",
+      "heading": {
+        "vi": "Đầu vào và đầu ra",
+        "en": "Inputs and outputs"
+      },
+      "instruction": "Cover inputs and outputs using the supplied sources.",
+      "categories": ["input_output", "acceptance_criteria"],
+      "briefFields": [],
+      "requiredInputs": ["input_output|acceptance_criteria"],
+      "question": {
+        "vi": "Bạn có thể bổ sung dữ liệu cho mục đầu vào và đầu ra?",
+        "en": "What information can you provide for inputs and outputs?"
+      },
+      "roles": ["item"]
+    },
+    {
+      "key": "errors",
+      "heading": {
+        "vi": "Lỗi và quyền",
+        "en": "Errors and permissions"
+      },
+      "instruction": "Cover errors and permissions using the supplied sources.",
+      "categories": ["business_rule", "constraint"],
+      "briefFields": ["constraints"],
+      "requiredInputs": [],
+      "question": {
+        "vi": "Bạn có thể bổ sung dữ liệu cho mục lỗi và quyền?",
+        "en": "What information can you provide for errors and permissions?"
+      },
+      "roles": ["item"]
+    }
+  ]
+}

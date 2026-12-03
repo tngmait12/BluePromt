@@ -1,0 +1,42 @@
+{
+  "prd": {
+    "taskId": "product_spec_generation",
+    "activeVersion": "1.0.0",
+    "availableVersions": ["1.0.0"]
+  },
+  "functional_spec": {
+    "taskId": "functional_spec_generation",
+    "activeVersion": "1.0.0",
+    "availableVersions": ["1.0.0"]
+  },
+  "business_rules": {
+    "taskId": "business_rules_generation",
+    "activeVersion": "1.0.0",
+    "availableVersions": ["1.0.0"]
+  },
+  "user_stories": {
+    "taskId": "user_stories_generation",
+    "activeVersion": "1.0.0",
+    "availableVersions": ["1.0.0"]
+  },
+  "tech_spec": {
+    "taskId": "technical_spec_generation",
+    "activeVersion": "1.0.0",
+    "availableVersions": ["1.0.0"]
+  },
+  "architecture_overview": {
+    "taskId": "architecture_overview_generation",
+    "activeVersion": "1.0.0",
+    "availableVersions": ["1.0.0"]
+  },
+  "database_design_brief": {
+    "taskId": "database_design_brief_generation",
+    "activeVersion": "1.0.0",
+    "availableVersions": ["1.0.0"]
+  },
+  "api_contract_brief": {
+    "taskId": "api_contract_brief_generation",
+    "activeVersion": "1.0.0",
+    "availableVersions": ["1.0.0"]
+  }
+}

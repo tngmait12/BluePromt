@@ -1,0 +1,60 @@
+{
+  "docType": "business_rules",
+  "templateVersion": "1.0.0",
+  "sharedVersion": "1.0.0",
+  "schemaVersion": 1,
+  "title": {
+    "vi": "Quy tắc nghiệp vụ",
+    "en": "Business Rules"
+  },
+  "sections": [
+    {
+      "key": "scope",
+      "heading": {
+        "vi": "Phạm vi",
+        "en": "Scope"
+      },
+      "instruction": "Cover scope using the supplied sources.",
+      "categories": ["functional"],
+      "briefFields": ["description"],
+      "requiredInputs": [],
+      "question": {
+        "vi": "Bạn có thể bổ sung dữ liệu cho mục phạm vi?",
+        "en": "What information can you provide for scope?"
+      },
+      "roles": ["item"]
+    },
+    {
+      "key": "rules",
+      "heading": {
+        "vi": "Điều kiện và hệ quả",
+        "en": "Conditions and consequences"
+      },
+      "instruction": "Cover conditions and consequences using the supplied sources.",
+      "categories": ["business_rule"],
+      "briefFields": [],
+      "requiredInputs": ["business_rule"],
+      "question": {
+        "vi": "Bạn có thể bổ sung dữ liệu cho mục điều kiện và hệ quả?",
+        "en": "What information can you provide for conditions and consequences?"
+      },
+      "roles": ["condition", "consequence"]
+    },
+    {
+      "key": "exceptions",
+      "heading": {
+        "vi": "Ngoại lệ",
+        "en": "Exceptions"
+      },
+      "instruction": "Cover exceptions using the supplied sources.",
+      "categories": ["constraint", "business_rule"],
+      "briefFields": ["constraints"],
+      "requiredInputs": [],
+      "question": {
+        "vi": "Bạn có thể bổ sung dữ liệu cho mục ngoại lệ?",
+        "en": "What information can you provide for exceptions?"
+      },
+      "roles": ["item"]
+    }
+  ]
+}

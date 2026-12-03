@@ -1,0 +1,76 @@
+{
+  "docType": "tech_spec",
+  "templateVersion": "1.0.0",
+  "sharedVersion": "1.0.0",
+  "schemaVersion": 1,
+  "title": {
+    "vi": "Đặc tả kỹ thuật",
+    "en": "Technical Specification"
+  },
+  "sections": [
+    {
+      "key": "behavior",
+      "heading": {
+        "vi": "Hành vi cần hỗ trợ",
+        "en": "Required behavior"
+      },
+      "instruction": "Cover required behavior using the supplied sources.",
+      "categories": ["functional"],
+      "briefFields": [],
+      "requiredInputs": ["functional"],
+      "question": {
+        "vi": "Bạn có thể bổ sung dữ liệu cho mục hành vi cần hỗ trợ?",
+        "en": "What information can you provide for required behavior?"
+      },
+      "roles": ["item"]
+    },
+    {
+      "key": "constraints",
+      "heading": {
+        "vi": "Ràng buộc",
+        "en": "Constraints"
+      },
+      "instruction": "Cover constraints using the supplied sources.",
+      "categories": ["constraint", "non_functional", "dependency"],
+      "briefFields": ["constraints", "platforms"],
+      "requiredInputs": ["constraint|non_functional|dependency"],
+      "question": {
+        "vi": "Bạn có thể bổ sung dữ liệu cho mục ràng buộc?",
+        "en": "What information can you provide for constraints?"
+      },
+      "roles": ["item"]
+    },
+    {
+      "key": "approach",
+      "heading": {
+        "vi": "Phương án",
+        "en": "Approach"
+      },
+      "instruction": "Cover approach using the supplied sources.",
+      "categories": ["functional", "dependency"],
+      "briefFields": ["platforms"],
+      "requiredInputs": [],
+      "question": {
+        "vi": "Bạn có thể bổ sung dữ liệu cho mục phương án?",
+        "en": "What information can you provide for approach?"
+      },
+      "roles": ["item"]
+    },
+    {
+      "key": "verification",
+      "heading": {
+        "vi": "Kiểm chứng",
+        "en": "Verification"
+      },
+      "instruction": "Cover verification using the supplied sources.",
+      "categories": ["acceptance_criteria"],
+      "briefFields": [],
+      "requiredInputs": [],
+      "question": {
+        "vi": "Bạn có thể bổ sung dữ liệu cho mục kiểm chứng?",
+        "en": "What information can you provide for verification?"
+      },
+      "roles": ["item"]
+    }
+  ]
+}

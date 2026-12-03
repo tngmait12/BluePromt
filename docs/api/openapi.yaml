@@ -546,14 +546,184 @@ paths:
       responses:
         '200': { description: Generated specification version }
 
+  /projects/{projectId}/roadmap:
+    parameters:
+      - name: projectId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      summary: Read roadmap, template provenance, phase readiness and events
+      responses:
+        '200':
+          {
+            description: Workspace envelope with project,
+            roadmap or null,
+            templates,
+            presentation and events,
+          }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/ForbiddenOrNotFound' }
+    post:
+      summary: Create one roadmap from an applicable versioned template (Prompt 21)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [projectType]
+              properties:
+                projectType:
+                  {
+                    type: string,
+                    enum: [software, web, mobile, api, data, content, research, other],
+                  }
+                templateId: { type: string, format: uuid }
+      responses:
+        '201': { description: Created roadmap and all Draft phases }
+        '400': { description: Invalid DTO, graph or template applicability }
+        '404': { $ref: '#/components/responses/ForbiddenOrNotFound' }
+        '409': { description: Archived project or roadmap already exists }
+    patch:
+      summary: Edit phase scope, order and dependency graph while all phases are Draft or Blocked
+      description: Strict expectedRevision, phases and dependencies DTO defined in workflow-contract.ts. Resets phases to Draft and clears draft outputs; template version is unchanged.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [expectedRevision, phases, dependencies]
+              properties:
+                expectedRevision: { type: integer, minimum: 1 }
+                phases:
+                  type: array
+                  minItems: 1
+                  maxItems: 50
+                  items:
+                    {
+                      type: object,
+                      description: 'Strict phase definition with key, order, title, objective, inputs, deliverables, acceptanceCriteria',
+                    }
+                dependencies:
+                  type: array
+                  maxItems: 500
+                  items:
+                    type: object
+                    additionalProperties: false
+                    required: [phaseKey, dependsOnPhaseKey, reason]
+                    properties:
+                      phaseKey: { type: string }
+                      dependsOnPhaseKey: { type: string }
+                      reason: { type: string, minLength: 1, maxLength: 2000 }
+      responses:
+        '200': { description: Updated roadmap with incremented revision and audit event }
+        '400': { description: Invalid graph, self dependency or INVALID_DEPENDENCY_CYCLE }
+        '409': { description: Revision conflict, archived project or phase already progressed }
+  /projects/{projectId}/workflow-templates:
+    parameters:
+      - name: projectId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      summary: List system templates and private project templates (Prompt 21)
+      responses:
+        '200': { description: Template catalog envelope }
+    post:
+      summary: Create an immutable custom template version scoped to this project
+      description: Strict template DTO in workflow-contract.ts requires key, version, title, scope project, applicability, phases and dependencies. Maximum 50 phases and 500 edges; graph must be acyclic.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, description: Versioned project workflow template }
+      responses:
+        '201': { description: Updated workspace envelope with new template version }
+        '400': { description: Invalid template, scope or graph }
+        '409': { description: Version exists or project archived }
+  /projects/{projectId}/phases/{phaseId}:
+    parameters:
+      - name: projectId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+      - name: phaseId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    patch:
+      summary: Explicit phase status transition or Running deliverable update (Prompt 21)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              oneOf:
+                - type: object
+                  additionalProperties: false
+                  required: [action, expectedRevision, status, note]
+                  properties:
+                    action: { const: transition }
+                    expectedRevision: { type: integer, minimum: 1 }
+                    status:
+                      { enum: [Draft, Ready, Running, Review, Approved, Blocked, Failed, Skipped] }
+                    note: { type: string, minLength: 1, maxLength: 2000 }
+                - type: object
+                  additionalProperties: false
+                  required: [action, expectedRevision, outputs]
+                  properties:
+                    action: { const: outputs }
+                    expectedRevision: { type: integer, minimum: 1 }
+                    outputs:
+                      type: array
+                      maxItems: 30
+                      items:
+                        type: object
+                        additionalProperties: false
+                        required: [deliverableKey, content]
+                        properties:
+                          deliverableKey: { type: string }
+                          content: { type: string, minLength: 1, maxLength: 12000 }
+      responses:
+        '200': { description: Updated workspace envelope }
+        '404': { $ref: '#/components/responses/ForbiddenOrNotFound' }
+        '409':
+          { description: PREREQUISITE_NOT_MET, invalid transition, archived or revision conflict }
+  /projects/{projectId}/phases/{phaseId}/prompt-readiness:
+    get:
+      summary: Check required inputs and Approved prerequisites without generating a prompt (Prompt 21)
+      parameters:
+        - name: projectId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: phaseId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          {
+            description: 'Data contains eligible true, revision and phaseId; generator must recheck before dispatch',
+          }
+        '409':
+          {
+            description: Missing inputs,
+            unapproved dependencies,
+            wrong phase status or archived project,
+          }
   /workflow-templates:
     get:
-      summary: List active workflow templates (V1.1)
+      summary: Planned global template catalog (not implemented)
       responses:
         '200': { description: Workflow template list }
   /projects/{projectId}/roadmap/generate:
     post:
-      summary: Generate DAG roadmap and phases (V1.1)
+      summary: Planned AI roadmap generation (not implemented; Prompt 21 uses POST roadmap)
       parameters:
         - name: projectId
           in: path
@@ -563,7 +733,7 @@ paths:
         '200': { description: Generated phases }
   /projects/{projectId}/phases:
     get:
-      summary: List project phases and dependencies (V1.1)
+      summary: Planned phase list alias (not implemented; use GET roadmap)
       parameters:
         - name: projectId
           in: path
@@ -573,7 +743,7 @@ paths:
         '200': { description: Phase list }
   /projects/{projectId}/phases/{phaseId}/prompt:
     post:
-      summary: Freeze context snapshot and generate phase prompt (V1.1)
+      summary: Planned context snapshot and phase prompt generation (Prompt 22, not implemented)
       parameters:
         - name: projectId
           in: path
@@ -587,7 +757,7 @@ paths:
         '201': { description: Phase prompt and context snapshot created }
   /projects/{projectId}/phases/{phaseId}/approve:
     post:
-      summary: Explicitly approve or reject a phase after prerequisite check (V1.1)
+      summary: Planned versioned phase artifact approval (Prompt 22, not implemented)
       parameters:
         - name: projectId
           in: path
@@ -603,7 +773,7 @@ paths:
         '409': { description: Prerequisite phase not met }
   /projects/{projectId}/context/snapshots:
     get:
-      summary: List immutable context snapshots (V1.1)
+      summary: Planned immutable context snapshots (Prompt 22, not implemented)
       parameters:
         - name: projectId
           in: path

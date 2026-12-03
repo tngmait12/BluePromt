@@ -1,0 +1,76 @@
+{
+  "docType": "prd",
+  "templateVersion": "1.0.0",
+  "sharedVersion": "1.0.0",
+  "schemaVersion": 1,
+  "title": {
+    "vi": "Đặc tả sản phẩm",
+    "en": "Product Specification"
+  },
+  "sections": [
+    {
+      "key": "goals",
+      "heading": {
+        "vi": "Mục tiêu",
+        "en": "Goals"
+      },
+      "instruction": "Cover goals using the supplied sources.",
+      "categories": ["goal"],
+      "briefFields": ["vision", "goals"],
+      "requiredInputs": ["goal"],
+      "question": {
+        "vi": "Bạn có thể bổ sung dữ liệu cho mục mục tiêu?",
+        "en": "What information can you provide for goals?"
+      },
+      "roles": ["item"]
+    },
+    {
+      "key": "audience",
+      "heading": {
+        "vi": "Người dùng",
+        "en": "Target users"
+      },
+      "instruction": "Cover target users using the supplied sources.",
+      "categories": ["actor"],
+      "briefFields": ["targetUsers"],
+      "requiredInputs": [],
+      "question": {
+        "vi": "Bạn có thể bổ sung dữ liệu cho mục người dùng?",
+        "en": "What information can you provide for target users?"
+      },
+      "roles": ["item"]
+    },
+    {
+      "key": "scope",
+      "heading": {
+        "vi": "Phạm vi",
+        "en": "Scope"
+      },
+      "instruction": "Cover scope using the supplied sources.",
+      "categories": ["functional"],
+      "briefFields": [],
+      "requiredInputs": ["functional"],
+      "question": {
+        "vi": "Bạn có thể bổ sung dữ liệu cho mục phạm vi?",
+        "en": "What information can you provide for scope?"
+      },
+      "roles": ["item"]
+    },
+    {
+      "key": "success",
+      "heading": {
+        "vi": "Tiêu chí thành công",
+        "en": "Success criteria"
+      },
+      "instruction": "Cover success criteria using the supplied sources.",
+      "categories": ["acceptance_criteria"],
+      "briefFields": [],
+      "requiredInputs": [],
+      "question": {
+        "vi": "Bạn có thể bổ sung dữ liệu cho mục tiêu chí thành công?",
+        "en": "What information can you provide for success criteria?"
+      },
+      "roles": ["item"]
+    }
+  ]
+}

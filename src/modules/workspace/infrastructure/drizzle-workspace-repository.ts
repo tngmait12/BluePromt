@@ -277,11 +277,11 @@ function toAnswer(answer: typeof clarificationAnswers.$inferSelect): Clarificati
   };
 }
 
-function requireActive(project: ProjectRow) {
+export function requireActive(project: ProjectRow) {
   if (project.status === 'archived') workspaceConflict('Dự án đã lưu trữ.');
 }
 
-async function ownedProject(
+export async function ownedProject(
   tx: Transaction,
   actorId: string,
   projectId: string,
@@ -424,6 +424,55 @@ async function recordAnswer(
     .returning();
   await appendDecisionHistory(tx, actorId, decision, updated ?? workspaceNotFound());
   await markDocumentsStale(tx, project.id);
+}
+
+export async function readProjectContext(tx: Transaction, project: ProjectRow) {
+  const state = await loadWorkspace(tx, project);
+  const requirements: ProjectContext['requirements'] = {
+    pending: [],
+    assumed: [],
+    confirmed: [],
+    rejected: [],
+  };
+  for (const requirement of state.requirements) requirements[requirement.status].push(requirement);
+  const decisions: ProjectContext['decisions'] = {
+    Pending: [],
+    Assumed: [],
+    Confirmed: [],
+    Rejected: [],
+  };
+  for (const { decision, analysisId } of await readDecisions(tx, project.id)) {
+    if (analysisId !== null && analysisId !== state.analysis?.id) continue;
+    const status = decision.status as DecisionStatus;
+    decisions[status].push({
+      id: decision.id,
+      code: decision.code,
+      ...decisionDetails(decision),
+      text: decision.decisionText,
+      status,
+    });
+  }
+  const notes = await tx
+    .select({
+      id: contextItems.id,
+      itemType: contextItems.itemType,
+      title: contextItems.title,
+      content: contextItems.content,
+    })
+    .from(contextItems)
+    .where(and(eq(contextItems.projectId, project.id), eq(contextItems.isActive, true)))
+    .orderBy(asc(contextItems.createdAt), asc(contextItems.id));
+  return {
+    context: {
+      project: state.project,
+      sourceBrief: assembleBrief(project.brief, project.briefDetails),
+      readiness: state.readiness,
+      requirements,
+      decisions,
+      notes,
+    } satisfies ProjectContext,
+    candidates: state.analysis?.requirements ?? [],
+  };
 }
 
 export class DrizzleWorkspaceRepository implements WorkspaceRepository {
@@ -746,15 +795,13 @@ export class DrizzleWorkspaceRepository implements WorkspaceRepository {
             .values({ ...values, projectId, code: `REQ-${randomUUID()}` })
             .returning();
       if (!saved) workspaceNotFound();
-      await tx
-        .insert(projectRequirementHistory)
-        .values({
-          requirementId: saved.id,
-          changedByUserId: actorId,
-          previous: previous ? requirementSnapshot(previous) : null,
-          current: requirementSnapshot(saved),
-          createdAt: saved.updatedAt,
-        });
+      await tx.insert(projectRequirementHistory).values({
+        requirementId: saved.id,
+        changedByUserId: actorId,
+        previous: previous ? requirementSnapshot(previous) : null,
+        current: requirementSnapshot(saved),
+        createdAt: saved.updatedAt,
+      });
       await markDocumentsStale(tx, project.id);
       return toRequirement(saved);
     });
@@ -946,51 +993,11 @@ export class DrizzleWorkspaceRepository implements WorkspaceRepository {
 
   async getProjectContext(actorId: string, projectId: string): Promise<ProjectContext> {
     return this.db.transaction(async (tx) => {
-      const project = await ownedProject(tx, actorId, projectId, 'share');
-      const state = await loadWorkspace(tx, project);
-      const requirements: ProjectContext['requirements'] = {
-        pending: [],
-        assumed: [],
-        confirmed: [],
-        rejected: [],
-      };
-      for (const requirement of state.requirements)
-        requirements[requirement.status].push(requirement);
-      const decisions: ProjectContext['decisions'] = {
-        Pending: [],
-        Assumed: [],
-        Confirmed: [],
-        Rejected: [],
-      };
-      for (const { decision, analysisId } of await readDecisions(tx, project.id)) {
-        if (analysisId !== null && analysisId !== state.analysis?.id) continue;
-        const status = decision.status as DecisionStatus;
-        decisions[status].push({
-          id: decision.id,
-          code: decision.code,
-          ...decisionDetails(decision),
-          text: decision.decisionText,
-          status,
-        });
-      }
-      const notes = await tx
-        .select({
-          id: contextItems.id,
-          itemType: contextItems.itemType,
-          title: contextItems.title,
-          content: contextItems.content,
-        })
-        .from(contextItems)
-        .where(and(eq(contextItems.projectId, project.id), eq(contextItems.isActive, true)))
-        .orderBy(asc(contextItems.createdAt), asc(contextItems.id));
-      return {
-        project: state.project,
-        sourceBrief: assembleBrief(project.brief, project.briefDetails),
-        readiness: state.readiness,
-        requirements,
-        decisions,
-        notes,
-      };
+      const { context } = await readProjectContext(
+        tx,
+        await ownedProject(tx, actorId, projectId, 'share'),
+      );
+      return context;
     });
   }
 
